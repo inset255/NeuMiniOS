@@ -1,0 +1,56 @@
+# 持续集成：编译 + 三层测试
+#
+# 触发时机：每次 push 到 main、每个发往 main 的 PR、以及手动触发。
+# 任何一步失败，GitHub 上这次提交会显示红叉，PR 也会被标记为不可合并。
+#
+# 只跑 Linux（ubuntu-latest），因为这里是项目的标准构建路径：
+# 真正的 gcc + GNU make，与 README 里给队友的命令完全一致。
+# Windows 侧的 build.ps1 需要有 MinGW 环境，暂不纳入 CI。
+
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  # 允许在网页上手动点按钮重跑
+  workflow_dispatch:
+
+# 同一个分支连续推送时，取消上一次还没跑完的任务，省时间也省额度。
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux / gcc + make
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      # 出问题时先看这一步：确认工具链版本符合预期。
+      - name: 打印工具链版本
+        run: |
+          gcc --version | head -n 1
+          make --version | head -n 1
+          python3 --version
+
+      # 使用 Makefile 里的 -std=c11 -Wall -Wextra -Wpedantic。
+      # 警告不会让这一步失败，但会原样留在日志里，方便review。
+      - name: 编译
+        run: make all
+
+      # tests/test_neu.c：152 项断言，是必须通过的测试。
+      - name: 单元测试
+        run: make test
+
+      # 把 tests/smoke_input.txt 喂给二进制，确认程序能正常启动和退出。
+      - name: 冒烟测试
+        run: make smoke
+
+      # tests/cli_test.py：12 个端到端用例，从用户视角校验命令行输出。
+      - name: CLI 端到端测试
+        run: python3 tests/cli_test.py --exe ./neuromini
