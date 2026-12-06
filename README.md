@@ -1,5 +1,7 @@
 # NeuMiniOS
 
+[![build](https://github.com/inset255/NeuMiniOS/actions/workflows/build.yml/badge.svg)](https://github.com/inset255/NeuMiniOS/actions/workflows/build.yml)
+
 NeuMiniOS 是一个教学用的迷你操作系统前端：一个带 `neu>` 提示符的命令行，
 把 8 个必需命令分发给四个子系统（文件管理、安全、NeuBoot 引导、进程管理）。
 
@@ -70,6 +72,8 @@ make clean && make && make test && make smoke
 
 ```text
 NeuMiniOS/
+├── .github/workflows/
+│   └── build.yml         # CI：每次 push 自动编译 + 跑三层测试
 ├── Makefile              # all / test / smoke / check / run / clean
 ├── build.ps1             # Windows 原生 gcc 编译
 ├── run.ps1               # Windows 运行
@@ -79,7 +83,8 @@ NeuMiniOS/
 │   ├── TUTORIAL.md       # 从零开始教程（装 WSL → 编译 → 运行 → 演示，一页页跟做）
 │   ├── SETUP.md          # 环境搭建与启动（WSL / Windows / 本机三条路线 + 排错）
 │   ├── WALKTHROUGH.md    # 四个子系统讲解 + 答辩问答 + 建议的实验
-│   └── INTERFACES.md     # 接口合同：状态码、所有权、权限模型、镜像格式
+│   ├── INTERFACES.md     # 接口合同：状态码、所有权、权限模型、镜像格式
+│   └── GIT_WORKFLOW.md   # 版本管理与协作规范（分支、提交信息、回退、CI）
 ├── include/
 │   ├── neu_common.h      # 状态码、容量常量、版本号
 │   ├── file_system.h     # 文件管理接口
@@ -104,6 +109,8 @@ NeuMiniOS/
 ## 4. 编译和运行
 
 > 完整的环境搭建、常见报错排查、从零到答辩的流程，见 [docs/SETUP.md](docs/SETUP.md)。
+>
+> 怎么用 Git 管版本、分支与提交规范、撤销回退、CI 说明，见 [docs/GIT_WORKFLOW.md](docs/GIT_WORKFLOW.md)。
 
 ### Linux / WSL
 
