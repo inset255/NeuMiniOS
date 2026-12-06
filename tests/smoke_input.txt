@@ -1,0 +1,28 @@
+help
+list
+view notes.txt
+view missing.txt
+view empty.bin
+copy notes.txt notes-copy.txt
+rename notes-copy.txt notes-backup.txt
+delete notes-backup.txt
+list
+run demo.bin
+plist
+stop 1
+stop 1
+plist
+stop 99
+run
+run missing.bin
+run empty.bin
+run bad.bin
+run trunc.bin
+delete sys.bin
+copy notes.txt sys.bin
+view
+copy
+rename
+stop abc
+unknown
+exit

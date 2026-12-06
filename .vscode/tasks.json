@@ -1,0 +1,64 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "build NeuMiniOS",
+            "type": "shell",
+            "command": "make",
+            "args": [],
+            "windows": {
+                "command": "powershell",
+                "args": [
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    "${workspaceFolder}/build.ps1"
+                ]
+            },
+            "linux": {
+                "command": "make",
+                "args": []
+            },
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            },
+            "problemMatcher": [
+                "$gcc"
+            ],
+            "presentation": {
+                "reveal": "always",
+                "panel": "shared"
+            }
+        },
+        {
+            "label": "run NeuMiniOS",
+            "type": "shell",
+            "command": "./neuromini",
+            "args": [],
+            "windows": {
+                "command": "powershell",
+                "args": [
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-NoExit",
+                    "-Command",
+                    "& '${workspaceFolder}/neuromini.exe'"
+                ]
+            },
+            "linux": {
+                "command": "./neuromini",
+                "args": []
+            },
+            "dependsOn": "build NeuMiniOS",
+            "problemMatcher": [],
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated",
+                "focus": true
+            }
+        }
+    ]
+}

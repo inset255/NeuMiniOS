@@ -1,0 +1,15 @@
+# 全仓库统一 LF 换行。
+# 仓库内存储 LF，检出到工作区也保持 LF：Makefile 在 WSL/Linux 下必须是 LF，
+# 若被 Windows 编辑器改成 CRLF，make 会直接报 "missing separator"。
+* text=auto eol=lf
+
+# 二进制文件不做换行转换（当前都被 .gitignore 排除，此处为将来留保险）。
+*.png  binary
+*.jpg  binary
+*.gif  binary
+*.ico  binary
+*.pdf  binary
+*.exe  binary
+*.pdb  binary
+*.o    binary
+*.a    binary

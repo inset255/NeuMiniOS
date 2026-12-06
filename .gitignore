@@ -1,0 +1,14 @@
+neuromini
+neuromini.exe
+*.pdb
+src/*.o
+src/*.d
+tests/test_neu
+tests/test_neu.exe
+tests/.tmp/
+*.obj
+__pycache__/
+# Local throw-away toolchain used to build/verify without a system GCC.
+.tools/
+# Generated artefact: the skeleton package handed out to teammates.
+dist/
