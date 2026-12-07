@@ -6,20 +6,6 @@
             "type": "shell",
             "command": "make",
             "args": [],
-            "windows": {
-                "command": "powershell",
-                "args": [
-                    "-NoProfile",
-                    "-ExecutionPolicy",
-                    "Bypass",
-                    "-File",
-                    "${workspaceFolder}/build.ps1"
-                ]
-            },
-            "linux": {
-                "command": "make",
-                "args": []
-            },
             "group": {
                 "kind": "build",
                 "isDefault": true
@@ -36,22 +22,20 @@
             "label": "run NeuMiniOS",
             "type": "shell",
             "command": "./neuromini",
-            "args": [],
-            "windows": {
-                "command": "powershell",
-                "args": [
-                    "-NoProfile",
-                    "-ExecutionPolicy",
-                    "Bypass",
-                    "-NoExit",
-                    "-Command",
-                    "& '${workspaceFolder}/neuromini.exe'"
-                ]
-            },
-            "linux": {
-                "command": "./neuromini",
-                "args": []
-            },
+            "args": ["disk"],
+            "dependsOn": "build NeuMiniOS",
+            "problemMatcher": [],
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated",
+                "focus": true
+            }
+        },
+        {
+            "label": "test NeuMiniOS",
+            "type": "shell",
+            "command": "make",
+            "args": ["test"],
             "dependsOn": "build NeuMiniOS",
             "problemMatcher": [],
             "presentation": {

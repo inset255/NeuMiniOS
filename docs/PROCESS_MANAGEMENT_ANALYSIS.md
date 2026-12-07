@@ -1,5 +1,11 @@
 # Process Management.zip 分析与 NeuMiniOS 对照报告
 
+> ⚠️ **历史文档（2026-12-06 撰写）**
+> 本文分析的是 **0.2.0 时代**的工程（当时还没有 Disk Image、没有 fork、没有 login/protect）。
+> 2026-12-07 工程已迁移到 **0.3.0**，接口和行为都变了：
+> 现在的接口请以 [INTERFACES.md](INTERFACES.md) 为准，分工看 [MODULES.md](MODULES.md)。
+> 本文保留，是因为它对"进程管理那份实现"的评估和取舍分析仍然有参考价值。
+
 > 分析对象：附件 Process Management.zip
 > 原始只读路径：C:\Users\de'l'l\.dsh\attachments\v1\files\e4\e4924fbfa58505fa3d18be5ae5fec30d574f6c71036d139009c881cc0fcf18bb\Process Management.zip
 > 工作副本：D:\operation system\_incoming\Process Management\Process Management.zip

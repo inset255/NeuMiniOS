@@ -5,7 +5,7 @@
 #
 # 只跑 Linux（ubuntu-latest），因为这里是项目的标准构建路径：
 # 真正的 gcc + GNU make，与 README 里给队友的命令完全一致。
-# Windows 侧的 build.ps1 需要有 MinGW 环境，暂不纳入 CI。
+# 本项目只能在 Linux 上跑（run 用 fork()），Windows 不纳入 CI。
 
 name: build
 
@@ -43,7 +43,7 @@ jobs:
       - name: 编译
         run: make all
 
-      # tests/test_neu.c：152 项断言，是必须通过的测试。
+      # tests/test_neu.c：122 项检查，是必须通过的测试。
       - name: 单元测试
         run: make test
 
@@ -51,6 +51,6 @@ jobs:
       - name: 冒烟测试
         run: make smoke
 
-      # tests/cli_test.py：12 个端到端用例，从用户视角校验命令行输出。
+      # tests/cli_test.py：10 个端到端场景，从用户视角校验命令行输出。
       - name: CLI 端到端测试
         run: python3 tests/cli_test.py --exe ./neuromini

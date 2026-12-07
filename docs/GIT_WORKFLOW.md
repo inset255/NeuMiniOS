@@ -6,7 +6,8 @@
 
 - 环境怎么搭、怎么跑起来 → [SETUP.md](SETUP.md)
 - 从零一步步跟做 → [TUTORIAL.md](TUTORIAL.md)
-- 四个子系统怎么写的 → [WALKTHROUGH.md](WALKTHROUGH.md)
+- 四个人各自负责哪块、怎么自测 → [MODULES.md](MODULES.md)
+- 接口合同（函数签名 / 返回码 / 所有权） → [INTERFACES.md](INTERFACES.md)
 
 ---
 
@@ -57,7 +58,7 @@ ssh -T git@github.com
 | 入库（会进 Git） | 说明 |
 |---|---|
 | `src/*.c`、`include/*.h` | 全部源码 |
-| `Makefile`、`build.ps1`、`run.ps1` | 构建与启动脚本 |
+| `Makefile` | 构建脚本（Windows 上跑不了，见 [SETUP.md](SETUP.md)） |
 | `tests/test_neu.c`、`tests/cli_test.py`、`tests/smoke_input.txt` | 测试与输入样本 |
 | `README.md`、`HANDOFF.md`、`docs/` | 文档 |
 | `.github/workflows/build.yml` | CI 配置 |
@@ -145,27 +146,16 @@ fs_copy() 在目标槽位已满时提前返回，但此时 src 的临时缓冲�
 
 ## 6. 提交前必做的自检
 
-**WSL / Linux / Windows 已装 MinGW 与 make：**
+**在 WSL / Linux 里：**
 
 ```bash
-make check                      # 单元测试（152 项断言）+ 冒烟测试
-python3 tests/cli_test.py       # CLI 端到端（12 个用例）
-make clean                      # 可选：确认构建产物不会被误提交
+make clean && make              # 必须 0 warning
+make check                      # 122 项模块测试 + 冒烟测试
+python3 tests/cli_test.py       # CLI 端到端（10 个场景）
 ```
 
-**Windows 原生 MinGW（只有 gcc，没有 make）：**
-
-```powershell
-.\build.ps1
-python tests\cli_test.py --exe neuromini.exe
-```
-
-**当前这台没有 gcc / make 的开发机**（用 `.tools/` 里的临时工具链）：
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\.tools\local-build.ps1
-python tests\cli_test.py --exe neuromini.exe
-```
+> 本项目**只能在 Linux / WSL 里跑**（`run` 用 `fork()`，Windows 原生没有）。
+> Windows 上只用来编辑和 git 操作。
 
 > 测试没过就提交，等于把问题丢给 CI 和别人。CI 一定会拦下来，
 > 但那时你已经浪费了一轮等结果的时间。
@@ -235,9 +225,9 @@ Makefile:28: *** missing separator.  Stop.
 | 步骤 | 命令 | 校验内容 |
 |---|---|---|
 | 编译 | `make all` | 源码能过 `-std=c11 -Wall -Wextra -Wpedantic` |
-| 单元测试 | `make test` | `tests/test_neu.c` 的 152 项断言 |
+| 单元测试 | `make test` | `tests/test_neu.c` 的 122 项检查 |
 | 冒烟测试 | `make smoke` | 把 `tests/smoke_input.txt` 喂给程序，确认能正常启动退出 |
-| CLI 端到端 | `python3 tests/cli_test.py` | 12 个用户视角用例 |
+| CLI 端到端 | `python3 tests/cli_test.py` | 10 个用户视角场景 |
 
 在本地复现整条流水线，就是第 6 节那两条命令。**本地能过，CI 基本就能过**——
 两边用的是同一份 `Makefile`，不会出现「我这里好好的」这种偏差。
