@@ -1,28 +1,29 @@
 help
 list
 view notes.txt
-view missing.txt
-view empty.bin
-copy notes.txt notes-copy.txt
-rename notes-copy.txt notes-backup.txt
-delete notes-backup.txt
+view no-such-file
+run helloworld
+plist
+run worker
+plist
+stop 2
+plist
+copy notes.txt copy1.txt
 list
-run demo.bin
-plist
-stop 1
-stop 1
-plist
-stop 99
-run
-run missing.bin
-run empty.bin
-run bad.bin
-run trunc.bin
-delete sys.bin
-copy notes.txt sys.bin
-view
-copy
-rename
+rename copy1.txt copy2.txt
+delete copy2.txt
+list
+protect notes.txt alice
+login root root
+protect notes.txt alice
+login guest guest
+view notes.txt
+login root root
+unprotect notes.txt
+login guest guest
+view notes.txt
+run notes.txt
 stop abc
+stop 99
 unknown
 exit

@@ -8,7 +8,12 @@ tests/test_neu.exe
 tests/.tmp/
 *.obj
 __pycache__/
-# Local throw-away toolchain used to build/verify without a system GCC.
+# NeuBoot 装载文件夹：提交的只有 .c / .txt，编译出来的程序每次 make 生成
+disk/helloworld
+disk/helloworld.exe
+disk/worker
+disk/worker.exe
+# 本机临时工具链（删掉不影响项目）
 .tools/
-# Generated artefact: the skeleton package handed out to teammates.
+# 生成的骨架分发包
 dist/

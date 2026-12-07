@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
-"""End-to-end CLI tests for NeuMiniOS.
+"""NeuMiniOS 端到端 CLI 测试。
 
-Different from tests/test_neu.c: this script drives the real binary through
-stdin and checks what the user actually sees. It is optional tooling (the C
-test suite is the required one) and only needs the Python 3 standard library.
+和 tests/test_neu.c 的分工：
+  test_neu.c  直接调模块函数，验证接口合同
+  本脚本      真启动 ./neuromini，用 stdin 喂命令，断言用户看到的文字
 
-Usage:
+**只能在 Linux / WSL 里跑**（run 用的是 fork + exec）。
+
+用法：
     python3 tests/cli_test.py [--exe PATH]
+
+只用 Python 3 标准库；用文件重定向而不是管道，任何环境都能跑。
 """
 
 from __future__ import annotations
@@ -23,212 +27,186 @@ TMP = os.path.join(HERE, ".tmp")
 
 
 def default_exe() -> str:
-    name = "neuromini.exe" if os.name == "nt" else "neuromini"
-    return os.path.join(ROOT, name)
+    return os.path.join(ROOT, "neuromini")
 
 
 class Case:
-    def __init__(self, name, commands, must_contain=(), must_not_contain=(),
-                 env=None, exit_code=0):
+    def __init__(self, name, commands, must_contain=(), must_not_contain=()):
         self.name = name
         self.commands = commands
         self.must_contain = must_contain
         self.must_not_contain = must_not_contain
-        self.env = env or {}
-        self.exit_code = exit_code
 
 
 CASES = [
     Case(
-        "help and file table",
+        "启动 + help + list",
         ["help", "list"],
         must_contain=[
-            "NeuMiniOS 0.2.0",
-            "NeuMiniOS commands:",
-            "  list                         List files",
-            "Files: 7/10 in use",
-            "demo.bin",
-            "notes.txt",
+            "NeuMiniOS 0.3.0",
+            "[BOOT] 1. creating the Disk Image in memory (65536 bytes)",
+            "[BOOT] 2. loading files from 'disk'",
+            "[BOOT] 4. logged in as guest",
+            "[BOOT] 5. starting the CLI",
+            "$ NeuMiniOS commands:",
+            "  login <user> <password>      Log in as a user",
+            "  protect <file> <user>        Let only that user use a file",
+            "  unprotect <file>             Remove the protection (root only)",
+            "NAME", "SIZE", "TYPE",
+            "notes.txt", "helloworld", "program", "data",
         ],
     ),
     Case(
-        "view text, binary and empty files",
-        ["view notes.txt", "view demo.bin", "view empty.bin"],
+        "view：文本和二进制",
+        ["view notes.txt", "view helloworld"],
         must_contain=[
-            "--- notes.txt (",
-            "--- demo.bin (",
-            "binary) ---",
-            "00000000  4e 45 55 42",
-            "|NEUB",
-            "(empty file)",
+            "NeuMiniOS demo notes.",
+            "(binary file, ",
         ],
     ),
     Case(
-        "copy, rename and delete",
-        ["copy notes.txt notes-copy.txt", "rename notes-copy.txt backup.txt",
-         "list", "delete backup.txt", "list"],
+        "copy / rename / delete",
+        ["copy notes.txt copy1.txt", "rename copy1.txt copy2.txt",
+         "list", "delete copy2.txt", "list"],
         must_contain=[
-            "Copied 'notes.txt' to 'notes-copy.txt'.",
-            "Renamed 'notes-copy.txt' to 'backup.txt'.",
-            "Deleted 'backup.txt'.",
-            "Files: 7/10 in use",
+            "Copied 'notes.txt' to 'copy1.txt'.",
+            "Renamed 'copy1.txt' to 'copy2.txt'.",
+            "Deleted 'copy2.txt'.",
         ],
+        must_not_contain=["copy2.txt                    266"],
     ),
     Case(
-        "run creates a process",
-        ["run demo.bin", "plist", "stop 1", "plist"],
+        "run helloworld：真的执行程序",
+        ["run helloworld"],
         must_contain=[
-            "[BOOT] Image 'demo.bin' accepted:",
-            "entry 0x00001000",
-            "[BOOT] Loaded 'demo.bin' as PID 1.",
-            "Processes: 1/16",
-            "PID 1 ('demo.bin') stopped.",
+            "Hello World",
+            "[BOOT] Loaded 'helloworld' as PID 1.",
         ],
     ),
     Case(
-        "run failure paths",
+        "run worker + plist + stop",
+        ["run worker", "plist", "stop 1", "plist"],
+        must_contain=[
+            "worker started",
+            "ID", "NAME", "STATE", "LINUX PID",
+            "worker", "running",
+            "No processes running.",
+        ],
+    ),
+    Case(
+        "安全：login / protect / unprotect",
         [
-            "run missing.bin",
-            "run empty.bin",
-            "run bad.bin",
-            "run trunc.bin",
-            "run notes.txt",
-            "run",
+            "protect notes.txt alice",
+            "login root root",
+            "protect notes.txt alice",
+            "login guest guest",
+            "view notes.txt",
+            "login alice 1234",
+            "view notes.txt",
+            "login root root",
+            "unprotect notes.txt",
+            "login guest guest",
+            "view notes.txt",
         ],
         must_contain=[
-            "[BOOT] Image 'missing.bin' was not found.",
-            "Error: run failed: not found.",
-            "[BOOT] Rejected 'empty.bin': image is empty.",
-            "[BOOT] Rejected 'bad.bin': bad magic (not a NeuMiniOS image).",
-            "[BOOT] Rejected 'trunc.bin': payload size does not match",
-            "Error: run failed: invalid argument.",
-            "Usage: run <file>",
+            "Error: protect failed: permission denied.",
+            "Logged in as root",
+            "'alice' may now view and run 'notes.txt'.",
+            "Logged in as guest",
+            "Error: view failed: permission denied.",
+            "Logged in as alice",
+            "NeuMiniOS demo notes.",
+            "'notes.txt' is no longer protected.",
         ],
-        must_not_contain=["[BOOT] Loaded"],
     ),
     Case(
-        "command line errors",
-        ["view", "copy a.txt", "rename", "list a b c d",
-         "stop abc", "stop 0", "unknown", "delete"],
+        "安全：登录失败不改当前用户",
+        ["login root wrong", "view notes.txt", "login guest guest"],
         must_contain=[
-            "Usage: view <file>",
-            "Usage: copy <file> <new file>",
-            "Usage: rename <file> <new name>",
-            "Error: too many arguments.",
+            "Error: login failed: authentication failed.",
+            "Logged in as guest",
+        ],
+    ),
+    Case(
+        "参数与错误路径",
+        ["run", "run no-such-file", "run notes.txt",
+         "stop abc", "stop 99", "login", "protect notes.txt",
+         "unknown", "list a b c d e f", "delete"],
+        must_contain=[
+            "Usage: run <file>",
+            "Error: run failed: not found.",
+            "Error: run failed: invalid argument.",
             "Error: PID must be a positive integer.",
+            "Error: stop failed: not found.",
+            "Usage: login <user> <password>",
+            "Usage: protect <file> <user>",
             "Error: No such command 'unknown'.",
+            "Error: too many arguments.",
             "Usage: delete <file>",
         ],
     ),
     Case(
-        "protected file is read-only for a student",
-        ["delete sys.bin", "rename sys.bin notes.txt", "copy notes.txt sys.bin",
-         "view sys.bin"],
-        must_contain=[
-            "Error: delete failed: permission denied.",
-            "Error: rename failed: permission denied.",
-            "Error: copy failed: permission denied.",
-            "--- sys.bin (",
-        ],
+        "空行与空白行被跳过",
+        ["", "   ", "\t", "list"],
+        must_contain=["NAME", "notes.txt"],
     ),
     Case(
-        "guest session can read but not change anything",
-        ["list", "delete notes.txt", "run demo.bin", "stop 1", "plist"],
-        must_contain=[
-            "[SEC] Session user: guest",
-            "Error: delete failed: permission denied.",
-            "Error: run failed: permission denied.",
-            "Error: stop failed: permission denied.",
-            "Processes: 0/16",
-        ],
-        env={"NEUMINIOS_USER": "guest"},
-    ),
-    Case(
-        "admin session may touch protected files",
-        ["delete sys.bin", "list"],
-        must_contain=[
-            "[SEC] Session user: admin",
-            "Deleted 'sys.bin'.",
-            "Files: 6/10 in use",
-        ],
-        env={"NEUMINIOS_USER": "admin"},
-    ),
-    Case(
-        "unknown user falls back to student",
-        ["list"],
-        must_contain=[
-            "[SEC] Unknown user 'no-such-user'; falling back to 'student'.",
-            "[SEC] Session user: student",
-        ],
-        env={"NEUMINIOS_USER": "no-such-user"},
-    ),
-    Case(
-        "over-long input line is rejected as a whole",
+        "超长输入行整行丢弃",
         ["x" * 200 + " list", "list"],
         must_contain=[
             "Error: input line is too long.",
-            "Files: 7/10 in use",
+            "notes.txt",
         ],
         must_not_contain=["No such command"],
-    ),
-    Case(
-        "empty lines and whitespace are skipped",
-        ["", "   ", "\t", "list"],
-        must_contain=["Files: 7/10 in use"],
     ),
 ]
 
 
 def run_case(exe: str, case: Case) -> list[str]:
-    env = os.environ.copy()
-    env.pop("NEUMINIOS_USER", None)
-    env.update(case.env)
-
-    # Files instead of pipes: works everywhere, and some sandboxes forbid
-    # creating pipes between processes.
+    # 用文件而不是管道：可移植，且某些沙箱禁止进程间管道
     os.makedirs(TMP, exist_ok=True)
     stdin_path = os.path.join(TMP, "stdin.txt")
     stdout_path = os.path.join(TMP, "stdout.txt")
     stderr_path = os.path.join(TMP, "stderr.txt")
 
-    with open(stdin_path, "w", encoding="utf-8", newline="\n") as stdin_file:
-        stdin_file.write("\n".join(case.commands + ["exit"]) + "\n")
+    with open(stdin_path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write("\n".join(case.commands + ["exit"]) + "\n")
+
+    env = os.environ.copy()
 
     with open(stdin_path, "r", encoding="utf-8") as stdin_file, \
             open(stdout_path, "w", encoding="utf-8") as stdout_file, \
             open(stderr_path, "w", encoding="utf-8") as stderr_file:
         proc = subprocess.run(
-            [exe],
+            [exe, "disk"],
             stdin=stdin_file,
             stdout=stdout_file,
             stderr=stderr_file,
             env=env,
             cwd=ROOT,
-            timeout=60,
+            timeout=120,
         )
 
-    with open(stdout_path, "r", encoding="utf-8", errors="replace") as f:
-        output = f.read().replace("\r\n", "\n")
-    with open(stderr_path, "r", encoding="utf-8", errors="replace") as f:
-        error_text = f.read().strip()
+    with open(stdout_path, "r", encoding="utf-8", errors="replace") as handle:
+        output = handle.read().replace("\r\n", "\n")
+    with open(stderr_path, "r", encoding="utf-8", errors="replace") as handle:
+        error_text = handle.read().strip()
 
     problems = []
-
-    if proc.returncode != case.exit_code:
-        problems.append(
-            f"exit code {proc.returncode}, expected {case.exit_code}")
+    if proc.returncode != 0:
+        problems.append(f"退出码 {proc.returncode}，应为 0")
     if error_text:
-        problems.append(f"unexpected stderr: {error_text!r}")
+        problems.append(f"stderr 不该有输出：{error_text!r}")
 
     for needle in case.must_contain:
         if needle not in output:
-            problems.append(f"missing expected output: {needle!r}")
+            problems.append(f"缺少预期输出：{needle!r}")
     for needle in case.must_not_contain:
         if needle in output:
-            problems.append(f"unexpected output: {needle!r}")
+            problems.append(f"出现了不该有的输出：{needle!r}")
 
     if problems:
-        problems.append("--- output was ---\n" + output.rstrip())
+        problems.append("--- 实际输出 ---\n" + output.rstrip())
     return problems
 
 
@@ -237,9 +215,12 @@ def main() -> int:
     parser.add_argument("--exe", default=default_exe())
     args = parser.parse_args()
 
-    if not os.path.exists(args.exe):
-        print(f"error: {args.exe} not found; build the project first",
+    if os.name == "nt":
+        print("这个脚本要在 Linux / WSL 里跑（run 用的是 fork + exec）",
               file=sys.stderr)
+        return 2
+    if not os.path.exists(args.exe):
+        print(f"找不到 {args.exe}，先 make", file=sys.stderr)
         return 2
 
     failed = 0
@@ -257,7 +238,7 @@ def main() -> int:
         shutil.rmtree(TMP, ignore_errors=True)
 
     total = len(CASES)
-    print(f"\n{total - failed}/{total} CLI cases passed.")
+    print(f"\n{total - failed}/{total} 个 CLI 场景通过。")
     if failed:
         print("CLI RESULT: FAIL")
         return 1

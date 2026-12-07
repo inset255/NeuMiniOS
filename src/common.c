@@ -21,6 +21,8 @@ const char *neu_status_string(int status)
         return "name conflict";
     case NEU_ERR_IO:
         return "I/O error";
+    case NEU_ERR_AUTH:
+        return "authentication failed";
     default:
         return "unknown error";
     }

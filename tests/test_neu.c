@@ -1,28 +1,18 @@
 /*
- * NeuMiniOS module tests.
+ * NeuMiniOS 模块测试（0.3.0 接口）
  *
- * Everything is driven through the public headers, exactly like the CLI does,
- * so the tests exercise the same contracts the other subsystems rely on.
+ * 全部通过公开头文件驱动，和 CLI 走同一条路径，所以测的就是四个人
+ * 各自模块之间的真实合同。
  *
- * Build and run with:  make test
+ * 运行：make test        （必须在项目根目录跑，NeuBoot 要找 ./disk）
  *
- * Module functions print to stdout; that output is expected and is not part of
- * the assertions. Only return codes and the bytes exchanged between modules
- * are checked.
+ * 注意：本文件会真的 fork 子进程（测 run），所以进程相关的测试放在最后，
+ * 结束时用 process_shutdown() 把还活着的 worker 全部杀掉。
  */
-
-/*
- * setenv() is POSIX, and strict -std=c11 hides it on glibc. Ask for the POSIX
- * declarations explicitly before any system header is included.
- */
-#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
-#define _POSIX_C_SOURCE 200809L
-#endif
 
 #include "file_system.h"
-#include "neu_common.h"
-#include "neu_image.h"
 #include "neuboot.h"
+#include "neu_common.h"
 #include "process.h"
 #include "security.h"
 
@@ -38,7 +28,7 @@ static int failures = 0;
         ++checks;                                                            \
         if (!(cond)) {                                                       \
             ++failures;                                                      \
-            printf("  FAIL line %d: %s\n", __LINE__, #cond);                 \
+            printf("  FAIL 第 %d 行: %s\n", __LINE__, #cond);                \
         }                                                                    \
     } while (0)
 
@@ -49,8 +39,8 @@ static int failures = 0;
         ++checks;                                                            \
         if (actual_ != wanted_) {                                            \
             ++failures;                                                      \
-            printf("  FAIL line %d: %s returned %d (%s), expected %d (%s)\n",\
-                   __LINE__, #expr, actual_, neu_status_string(actual_),     \
+            printf("  FAIL 第 %d 行: %s 返回 %d (%s)，应为 %d (%s)\n",       \
+                   __LINE__, #expr, actual_, neu_status_string(actual_),      \
                    wanted_, neu_status_string(wanted_));                     \
         }                                                                    \
     } while (0)
@@ -61,17 +51,6 @@ static void section(const char *title)
     fflush(stdout);
 }
 
-static void use_user(const char *user)
-{
-#if defined(_WIN32)
-    _putenv_s("NEUMINIOS_USER", user);
-#else
-    setenv("NEUMINIOS_USER", user, 1);
-#endif
-    security_shutdown();
-    security_init();
-}
-
 static void fill_name(char *buffer, size_t length, char filler)
 {
     memset(buffer, filler, length - 1);
@@ -79,444 +58,299 @@ static void fill_name(char *buffer, size_t length, char filler)
 }
 
 /* ------------------------------------------------------------------ */
-/* Image format                                                        */
+/* 1. NeuBoot 装载：Disk Image 建好了，文件真的从 disk/ 进来了        */
 /* ------------------------------------------------------------------ */
 
-static void test_image_format(void)
+static void test_boot_and_image(void)
 {
-    unsigned char *image = NULL;
-    NeuImageInfo info;
-    const char *reason = NULL;
-    size_t size = 0;
+    const FileEntry *entry;
 
-    section("image format");
+    section("NeuBoot 装载与 Disk Image");
 
-    CHECK_STATUS(neu_image_build_demo(&image, &size), NEU_OK);
-    CHECK(image != NULL);
-    CHECK(size > (size_t)NEU_IMAGE_HEADER_SIZE);
+    CHECK(fs_count() >= 3);
+    CHECK(fs_used() > 0);
+    CHECK(fs_used() <= (size_t)NEU_DISK_SIZE);
 
-    if (image == NULL) {
-        return;
+    entry = fs_lookup("notes.txt");
+    CHECK(entry != NULL);
+    if (entry != NULL) {
+        CHECK(entry->size > 0);
+        CHECK(entry->executable == 0);      /* 数据文件 */
+        CHECK(entry->is_protected == 0);    /* S9：文件初始都不受保护 */
+        CHECK(entry->data != NULL);
     }
 
-    memset(&info, 0, sizeof info);
-    CHECK_STATUS(neu_image_validate(image, size, &info, &reason), NEU_OK);
-    CHECK(info.version == NEU_IMAGE_VERSION);
-    CHECK(info.entry_point == 0x00001000u);
-    CHECK(info.payload_size == size - NEU_IMAGE_HEADER_SIZE);
-    CHECK(info.payload_checksum ==
-          neu_image_checksum(image + NEU_IMAGE_HEADER_SIZE,
-                             size - NEU_IMAGE_HEADER_SIZE));
-
-    CHECK_STATUS(neu_image_validate(NULL, 0, NULL, &reason),
-                 NEU_ERR_INVALID);
-    CHECK(reason != NULL);
-
-    reason = NULL;
-    CHECK_STATUS(neu_image_validate(image, 0, NULL, &reason),
-                 NEU_ERR_INVALID);
-    CHECK(reason != NULL && strcmp(reason, "image is empty") == 0);
-
-    reason = NULL;
-    CHECK_STATUS(neu_image_validate(image, NEU_IMAGE_HEADER_SIZE - 1, NULL,
-                                    &reason),
-                 NEU_ERR_INVALID);
-    CHECK(reason != NULL);
-
-    /* Each mutation below must be refused with a distinct reason. */
-    {
-        static const char *const expected[] = {
-            "bad magic (not a NeuMiniOS image)",
-            "unsupported format version",
-            "unexpected header size",
-            "unsupported image flags",
-            "entry point is zero",
-            "payload is larger than the 4 MiB limit",
-            "payload size does not match the image length "
-            "(truncated or trailing data)",
-            "payload size does not match the image length "
-            "(truncated or trailing data)",
-            "payload checksum mismatch (corrupt image)",
-        };
-        unsigned char *bad = (unsigned char *)malloc(size + 1);
-        size_t i;
-
-        CHECK(bad != NULL);
-        if (bad == NULL) {
-            free(image);
-            return;
-        }
-
-        for (i = 0; i < sizeof expected / sizeof expected[0]; ++i) {
-            memcpy(bad, image, size);
-            reason = NULL;
-
-            switch (i) {
-            case 0: /* magic */
-                bad[0] = 'X';
-                break;
-            case 1: /* version */
-                bad[4] = 2;
-                break;
-            case 2: /* header size */
-                bad[6] = 16;
-                break;
-            case 3: /* flags */
-                bad[20] = 1;
-                break;
-            case 4: /* entry point */
-                bad[8] = bad[9] = bad[10] = bad[11] = 0;
-                break;
-            case 5: /* absurd payload size, outside the 4 MiB limit */
-                bad[15] = 0x7F;
-                break;
-            case 6: /* truncated: one byte missing */
-                CHECK_STATUS(neu_image_validate(bad, size - 1, NULL, &reason),
-                             NEU_ERR_INVALID);
-                CHECK(reason != NULL && strcmp(reason, expected[i]) == 0);
-                continue;
-            case 7: /* trailing garbage */
-                bad[size] = 0xAA;
-                CHECK_STATUS(neu_image_validate(bad, size + 1, NULL, &reason),
-                             NEU_ERR_INVALID);
-                CHECK(reason != NULL && strcmp(reason, expected[i]) == 0);
-                continue;
-            default: /* one corrupt payload byte */
-                bad[NEU_IMAGE_HEADER_SIZE] ^= 0xFF;
-                break;
-            }
-
-            CHECK_STATUS(neu_image_validate(bad, size, NULL, &reason),
-                         NEU_ERR_INVALID);
-            CHECK(reason != NULL && strcmp(reason, expected[i]) == 0);
-        }
-
-        /* A header that claims an empty payload, and nothing after it. */
-        memcpy(bad, image, NEU_IMAGE_HEADER_SIZE);
-        bad[12] = bad[13] = bad[14] = bad[15] = 0;
-        reason = NULL;
-        CHECK_STATUS(neu_image_validate(bad, NEU_IMAGE_HEADER_SIZE, NULL,
-                                        &reason),
-                     NEU_ERR_INVALID);
-        CHECK(reason != NULL && strcmp(reason, "payload is empty") == 0);
-
-        free(bad);
+    entry = fs_lookup("helloworld");
+    CHECK(entry != NULL);
+    if (entry != NULL) {
+        CHECK(entry->size > 0);
+        CHECK(entry->executable == 1);      /* ELF 被认成程序 */
+        CHECK(entry->data != NULL);
     }
 
-    free(image);
+    CHECK(fs_lookup("no-such-file") == NULL);
+    CHECK(fs_lookup(NULL) == NULL);
+
+    /* 开机就是 guest（S10 第 4 步） */
+    CHECK(strcmp(security_current_user(), "guest") == 0);
 }
 
 /* ------------------------------------------------------------------ */
-/* Security                                                            */
-/* ------------------------------------------------------------------ */
-
-static void test_security(void)
-{
-    section("security policy (student)");
-
-    CHECK(strcmp(security_current_user(), "student") == 0);
-    CHECK_STATUS(security_check("list", NULL), NEU_OK);
-    CHECK_STATUS(security_check("view", "notes.txt"), NEU_OK);
-    CHECK_STATUS(security_check("delete", "notes.txt"), NEU_OK);
-    CHECK_STATUS(security_check("rename", "notes.txt"), NEU_OK);
-    CHECK_STATUS(security_check("copy", "newfile.txt"), NEU_OK);
-    CHECK_STATUS(security_check("run", "demo.bin"), NEU_OK);
-    CHECK_STATUS(security_check("plist", NULL), NEU_OK);
-    CHECK_STATUS(security_check("stop", NULL), NEU_OK);
-
-    CHECK_STATUS(security_check("unknown-operation", NULL), NEU_ERR_INVALID);
-    CHECK_STATUS(security_check(NULL, NULL), NEU_ERR_INVALID);
-    CHECK_STATUS(security_check("", NULL), NEU_ERR_INVALID);
-
-    section("security policy (protected resources)");
-    CHECK_STATUS(security_check("delete", "sys.bin"), NEU_ERR_PERMISSION);
-    CHECK_STATUS(security_check("rename", "sys.bin"), NEU_ERR_PERMISSION);
-    CHECK_STATUS(security_check("copy", "sys.bin"), NEU_ERR_PERMISSION);
-    CHECK_STATUS(security_check("view", "sys.bin"), NEU_OK);
-    CHECK_STATUS(security_check("run", "sys.bin"), NEU_OK);
-}
-
-/* ------------------------------------------------------------------ */
-/* File system                                                         */
+/* 2. 文件管理：链表、借出指针、复制/改名/删除                          */
 /* ------------------------------------------------------------------ */
 
 static void test_file_system(void)
 {
-    const void *data = NULL;
-    const void *copy_data = NULL;
-    size_t size = 0;
-    size_t copy_size = 0;
+    const void *first = NULL;
+    const void *second = NULL;
+    size_t first_size = 0;
+    size_t second_size = 0;
     char long_name[NEU_MAX_NAME_LEN + 8];
+    const FileEntry *entry;
+    int before;
 
-    section("file system: reading");
+    section("文件管理：读与借出指针");
 
-    CHECK_STATUS(fs_list(), NEU_OK);
-    CHECK_STATUS(fs_read("demo.bin", &data, &size), NEU_OK);
-    CHECK(data != NULL && size > (size_t)NEU_IMAGE_HEADER_SIZE);
-    CHECK_STATUS(fs_read("missing.bin", &data, &size), NEU_ERR_NOT_FOUND);
-    CHECK(data == NULL && size == 0);
-    CHECK_STATUS(fs_read(NULL, &data, &size), NEU_ERR_INVALID);
-    CHECK_STATUS(fs_read("notes.txt", NULL, &size), NEU_ERR_INVALID);
-    CHECK_STATUS(fs_read("notes.txt", &data, NULL), NEU_ERR_INVALID);
-    CHECK_STATUS(fs_view("notes.txt"), NEU_OK);
-    CHECK_STATUS(fs_view("missing.txt"), NEU_ERR_NOT_FOUND);
-    CHECK_STATUS(fs_view("empty.bin"), NEU_OK);
-    CHECK_STATUS(fs_view("demo.bin"), NEU_OK);
+    CHECK_STATUS(fs_read("notes.txt", &first, &first_size), NEU_OK);
+    CHECK(first != NULL && first_size > 0);
 
-    fill_name(long_name, sizeof long_name, 'a');
-    CHECK_STATUS(fs_read(long_name, &data, &size), NEU_ERR_INVALID);
+    CHECK_STATUS(fs_read("no-such-file", &first, &first_size),
+                 NEU_ERR_NOT_FOUND);
+    CHECK(first == NULL && first_size == 0);
+
+    CHECK_STATUS(fs_read(NULL, &first, &first_size), NEU_ERR_INVALID);
+    CHECK_STATUS(fs_read("notes.txt", NULL, &first_size), NEU_ERR_INVALID);
+    CHECK_STATUS(fs_read("notes.txt", &first, NULL), NEU_ERR_INVALID);
+
+    fill_name(long_name, sizeof long_name, 'x');
+    CHECK_STATUS(fs_read(long_name, &first, &first_size), NEU_ERR_INVALID);
     CHECK_STATUS(fs_view(long_name), NEU_ERR_INVALID);
-    CHECK_STATUS(fs_delete(long_name), NEU_ERR_INVALID);
-    CHECK_STATUS(fs_copy(long_name, "x.txt"), NEU_ERR_INVALID);
-    CHECK_STATUS(fs_rename("notes.txt", long_name), NEU_ERR_INVALID);
 
-    section("file system: copy / rename / delete");
+    section("文件管理：复制必须是深拷贝");
 
+    before = fs_count();
     CHECK_STATUS(fs_copy("notes.txt", "copy1.txt"), NEU_OK);
-    CHECK_STATUS(fs_read("notes.txt", &data, &size), NEU_OK);
-    CHECK_STATUS(fs_read("copy1.txt", &copy_data, &copy_size), NEU_OK);
-    CHECK(size == copy_size);
-    CHECK(data != copy_data); /* a copy owns its own buffer */
-    CHECK(size == 0 || memcmp(data, copy_data, size) == 0);
+    CHECK(fs_count() == before + 1);
+
+    CHECK_STATUS(fs_read("notes.txt", &first, &first_size), NEU_OK);
+    CHECK_STATUS(fs_read("copy1.txt", &second, &second_size), NEU_OK);
+    CHECK(first_size == second_size);
+    CHECK(first != second);                 /* 两块不同的内存 */
+    CHECK(first_size == 0 || memcmp(first, second, first_size) == 0);
 
     CHECK_STATUS(fs_copy("notes.txt", "copy1.txt"), NEU_ERR_CONFLICT);
     CHECK_STATUS(fs_copy("notes.txt", "notes.txt"), NEU_ERR_CONFLICT);
-    CHECK_STATUS(fs_copy("missing.txt", "copy2.txt"), NEU_ERR_NOT_FOUND);
-    CHECK_STATUS(fs_copy("demo.bin", "demo-copy.bin"), NEU_OK);
+    CHECK_STATUS(fs_copy("no-such-file", "x.txt"), NEU_ERR_NOT_FOUND);
+
+    section("文件管理：改名与删除");
 
     CHECK_STATUS(fs_rename("copy1.txt", "copy2.txt"), NEU_OK);
-    CHECK_STATUS(fs_read("copy1.txt", &copy_data, &copy_size),
+    CHECK_STATUS(fs_read("copy1.txt", &second, &second_size),
                  NEU_ERR_NOT_FOUND);
-    CHECK_STATUS(fs_read("copy2.txt", &copy_data, &copy_size), NEU_OK);
+    CHECK_STATUS(fs_read("copy2.txt", &second, &second_size), NEU_OK);
     CHECK_STATUS(fs_rename("copy2.txt", "notes.txt"), NEU_ERR_CONFLICT);
-    CHECK_STATUS(fs_rename("copy2.txt", "copy2.txt"), NEU_OK);
-    CHECK_STATUS(fs_rename("missing.txt", "other.txt"), NEU_ERR_NOT_FOUND);
+    CHECK_STATUS(fs_rename("no-such-file", "other.txt"), NEU_ERR_NOT_FOUND);
 
     CHECK_STATUS(fs_delete("copy2.txt"), NEU_OK);
     CHECK_STATUS(fs_delete("copy2.txt"), NEU_ERR_NOT_FOUND);
-    CHECK_STATUS(fs_delete("missing.txt"), NEU_ERR_NOT_FOUND);
+    CHECK_STATUS(fs_delete("no-such-file"), NEU_ERR_NOT_FOUND);
     CHECK_STATUS(fs_delete(NULL), NEU_ERR_INVALID);
+    CHECK(fs_count() == before);
 
-    section("file system: protected files");
+    section("文件管理：fs_add 与重复名");
 
-    CHECK_STATUS(fs_delete("sys.bin"), NEU_ERR_PERMISSION);
-    CHECK_STATUS(fs_rename("notes.txt", "sys.bin"), NEU_ERR_PERMISSION);
-    CHECK_STATUS(fs_copy("notes.txt", "sys.bin"), NEU_ERR_PERMISSION);
-    CHECK_STATUS(fs_view("sys.bin"), NEU_OK);
-
-    section("file system: full table");
-
-    {
-        char name[16];
-        int created = 0;
-        int status;
-        int i;
-
-        /* One slot is already taken by demo-copy.bin. */
-        for (i = 0; i < NEU_MAX_FILES + 2; ++i) {
-            sprintf(name, "fill%02d.txt", i);
-            status = fs_copy("notes.txt", name);
-            if (status == NEU_OK) {
-                ++created;
-            } else if (status == NEU_ERR_FULL) {
-                CHECK(created > 0);
-                break;
-            } else {
-                ++failures;
-                printf("  FAIL unexpected copy status %d (%s)\n", status,
-                       neu_status_string(status));
-                break;
-            }
-        }
-        CHECK_STATUS(fs_copy("notes.txt", "onemore.txt"), NEU_ERR_FULL);
-
-        /* Freeing a slot must make the table usable again. */
-        sprintf(name, "fill%02d.txt", 0);
-        CHECK_STATUS(fs_delete(name), NEU_OK);
-        CHECK_STATUS(fs_copy("notes.txt", "onemore.txt"), NEU_OK);
-        CHECK_STATUS(fs_delete("onemore.txt"), NEU_OK);
-
-        for (i = 1; i < created; ++i) {
-            sprintf(name, "fill%02d.txt", i);
-            CHECK_STATUS(fs_delete(name), NEU_OK);
-        }
-        CHECK_STATUS(fs_delete("demo-copy.bin"), NEU_OK);
+    CHECK_STATUS(fs_add("added.txt", "hello", 5, 0), NEU_OK);
+    CHECK_STATUS(fs_add("added.txt", "again", 5, 0), NEU_ERR_CONFLICT);
+    entry = fs_lookup("added.txt");
+    CHECK(entry != NULL);
+    if (entry != NULL) {
+        CHECK(entry->size == 5);
+        CHECK(entry->executable == 0);
     }
+    CHECK_STATUS(fs_delete("added.txt"), NEU_OK);
 
-    section("file system: reset restores the demo content");
-    fs_shutdown();
-    CHECK_STATUS(fs_list(), NEU_ERR_INVALID);
-    CHECK_STATUS(fs_init(), NEU_OK);
-    CHECK_STATUS(fs_read("demo.bin", &data, &size), NEU_OK);
+    CHECK_STATUS(fs_add(NULL, "x", 1, 0), NEU_ERR_INVALID);
+    CHECK_STATUS(fs_add("x.txt", NULL, 1, 0), NEU_ERR_INVALID);
+    CHECK_STATUS(fs_add(long_name, "x", 1, 0), NEU_ERR_INVALID);
 }
 
 /* ------------------------------------------------------------------ */
-/* Process management                                                  */
+/* 3. 安全：用户表、login、protect / unprotect、权限判断                */
 /* ------------------------------------------------------------------ */
 
-static void test_processes(void)
+static void test_security(void)
+{
+    const void *data = NULL;
+    size_t size = 0;
+
+    section("安全：登录");
+
+    CHECK_STATUS(security_check("list", NULL), NEU_OK);
+    CHECK_STATUS(security_check("plist", NULL), NEU_OK);
+    CHECK_STATUS(security_check("stop", NULL), NEU_OK);
+    CHECK_STATUS(security_check("view", "notes.txt"), NEU_OK);
+    CHECK_STATUS(security_check("view", "no-such-file"), NEU_ERR_NOT_FOUND);
+    CHECK_STATUS(security_check("run", "helloworld"), NEU_OK);
+    CHECK_STATUS(security_check("run", "notes.txt"), NEU_ERR_INVALID);
+
+    CHECK_STATUS(security_login("root", "wrong"), NEU_ERR_AUTH);
+    CHECK(strcmp(security_current_user(), "guest") == 0);   /* 失败不改当前用户 */
+
+    CHECK_STATUS(security_login("nobody", "x"), NEU_ERR_AUTH);
+    CHECK(strcmp(security_current_user(), "guest") == 0);
+
+    CHECK_STATUS(security_login(NULL, "x"), NEU_ERR_INVALID);
+    CHECK_STATUS(security_login("root", NULL), NEU_ERR_INVALID);
+
+    section("安全：guest 不能用 protect");
+
+    CHECK_STATUS(security_protect("notes.txt", "alice"), NEU_ERR_PERMISSION);
+    CHECK_STATUS(security_unprotect("notes.txt"), NEU_ERR_PERMISSION);
+
+    section("安全：root 保护文件后按白名单放行");
+
+    CHECK_STATUS(security_login("root", "root"), NEU_OK);
+    CHECK(strcmp(security_current_user(), "root") == 0);
+
+    CHECK_STATUS(security_protect("notes.txt", "alice"), NEU_OK);
+    CHECK_STATUS(security_protect("notes.txt", "alice"), NEU_OK); /* 重复不报错 */
+
+    CHECK_STATUS(security_check("view", "notes.txt"), NEU_OK);    /* root 永远行 */
+
+    CHECK_STATUS(security_login("guest", "guest"), NEU_OK);
+    CHECK_STATUS(security_check("view", "notes.txt"), NEU_ERR_PERMISSION);
+    CHECK_STATUS(fs_view("notes.txt"), NEU_ERR_PERMISSION);
+    CHECK_STATUS(fs_read("notes.txt", &data, &size), NEU_OK);     /* 内部接口不查权限 */
+
+    CHECK_STATUS(security_login("alice", "1234"), NEU_OK);
+    CHECK_STATUS(security_check("view", "notes.txt"), NEU_OK);
+    CHECK_STATUS(fs_view("notes.txt"), NEU_OK);
+
+    section("安全：受保护文件复制后仍然受保护");
+
+    CHECK_STATUS(security_login("alice", "1234"), NEU_OK);
+    CHECK_STATUS(fs_copy("notes.txt", "protected-copy.txt"), NEU_OK);
+    CHECK_STATUS(security_login("guest", "guest"), NEU_OK);
+    CHECK_STATUS(fs_view("protected-copy.txt"), NEU_ERR_PERMISSION);
+    CHECK_STATUS(fs_delete("protected-copy.txt"), NEU_ERR_PERMISSION);
+
+    section("安全：root unprotect 之后所有人可读");
+
+    CHECK_STATUS(security_login("root", "root"), NEU_OK);
+    CHECK_STATUS(security_unprotect("notes.txt"), NEU_OK);
+    CHECK_STATUS(security_login("guest", "guest"), NEU_OK);
+    CHECK_STATUS(fs_view("notes.txt"), NEU_OK);
+
+    section("安全：非 root 对 protect/unprotect 一律拒绝（不泄漏文件是否存在）");
+
+    /* 当前用户是 guest：即使文件不存在，也先报"权限不足"，
+     * 而不是"找不到"。这样非 root 无法拿它探测文件系统里有什么。 */
+    CHECK_STATUS(security_protect("no-such-file", "alice"),
+                 NEU_ERR_PERMISSION);
+    CHECK_STATUS(security_unprotect("no-such-file"), NEU_ERR_PERMISSION);
+
+    section("安全：root 对不存在的文件报 not found");
+
+    CHECK_STATUS(security_login("root", "root"), NEU_OK);
+    CHECK_STATUS(security_unprotect("no-such-file"), NEU_ERR_NOT_FOUND);
+    CHECK_STATUS(security_protect("no-such-file", "alice"), NEU_ERR_NOT_FOUND);
+    CHECK_STATUS(security_login("guest", "guest"), NEU_OK);
+}
+
+/* ------------------------------------------------------------------ */
+/* 4. 进程：fork + exec、5 个上限、stop                                */
+/* ------------------------------------------------------------------ */
+
+static void test_process(void)
 {
     const void *image = NULL;
     size_t image_size = 0;
     int pid = 0;
-    int status;
-    int created;
+    int i;
 
-    section("process management");
-
-    process_shutdown();
-    CHECK_STATUS(process_init(), NEU_OK);
+    section("进程：错误路径");
 
     CHECK_STATUS(process_list(), NEU_OK);
-    CHECK_STATUS(process_stop(1), NEU_ERR_NOT_FOUND);
     CHECK_STATUS(process_stop(0), NEU_ERR_INVALID);
-    CHECK_STATUS(process_stop(-4), NEU_ERR_INVALID);
-
-    CHECK_STATUS(fs_read("demo.bin", &image, &image_size), NEU_OK);
-
-    CHECK_STATUS(process_create(NULL, image, image_size, &pid),
-                 NEU_ERR_INVALID);
-    CHECK_STATUS(process_create("demo.bin", NULL, image_size, &pid),
-                 NEU_ERR_INVALID);
-    CHECK_STATUS(process_create("demo.bin", image, 0, &pid),
-                 NEU_ERR_INVALID);
-    CHECK_STATUS(process_create("demo.bin", image, image_size, NULL),
-                 NEU_ERR_INVALID);
-    CHECK_STATUS(process_create("", image, image_size, &pid),
-                 NEU_ERR_INVALID);
-
-    {
-        char long_name[NEU_MAX_NAME_LEN + 8];
-
-        fill_name(long_name, sizeof long_name, 'p');
-        CHECK_STATUS(process_create(long_name, image, image_size, &pid),
-                     NEU_ERR_INVALID);
-    }
-
-    pid = -1;
-    CHECK_STATUS(process_create("demo.bin", image, image_size, &pid), NEU_OK);
-    CHECK(pid == 1);
-
-    CHECK_STATUS(process_create("demo.bin", image, image_size, &pid), NEU_OK);
-    CHECK(pid == 2);
-
-    CHECK_STATUS(process_list(), NEU_OK);
-    CHECK_STATUS(process_stop(1), NEU_OK);
-    CHECK_STATUS(process_stop(1), NEU_OK); /* already stopped, still fine */
-    CHECK_STATUS(process_stop(99), NEU_ERR_NOT_FOUND);
-    CHECK_STATUS(process_list(), NEU_OK);
-
-    /* Fill the process table. */
-    created = 2;
-    for (;;) {
-        status = process_create("demo.bin", image, image_size, &pid);
-        if (status == NEU_ERR_FULL) {
-            break;
-        }
-        if (status != NEU_OK) {
-            ++failures;
-            printf("  FAIL unexpected create status %d (%s)\n", status,
-                   neu_status_string(status));
-            break;
-        }
-        ++created;
-    }
-    CHECK(created == NEU_MAX_PROCESSES);
-    CHECK_STATUS(process_create("demo.bin", image, image_size, &pid),
-                 NEU_ERR_FULL);
-}
-
-/* ------------------------------------------------------------------ */
-/* NeuBoot                                                             */
-/* ------------------------------------------------------------------ */
-
-static void test_neuboot(void)
-{
-    const void *image = NULL;
-    size_t image_size = 0;
-    char long_name[NEU_MAX_NAME_LEN + 8];
-
-    section("boot loader: rejected images");
-
-    process_shutdown();
-    CHECK_STATUS(process_init(), NEU_OK);
+    CHECK_STATUS(process_stop(-1), NEU_ERR_INVALID);
+    CHECK_STATUS(process_stop(9999), NEU_ERR_NOT_FOUND);
 
     CHECK_STATUS(neuboot_run(NULL), NEU_ERR_INVALID);
     CHECK_STATUS(neuboot_run(""), NEU_ERR_INVALID);
+    CHECK_STATUS(neuboot_run("no-such-file"), NEU_ERR_NOT_FOUND);
+    CHECK_STATUS(neuboot_run("notes.txt"), NEU_ERR_INVALID);  /* 数据文件不能 run */
 
-    fill_name(long_name, sizeof long_name, 'n');
-    CHECK_STATUS(neuboot_run(long_name), NEU_ERR_INVALID);
+    section("进程：run 一个会立刻结束的程序");
 
-    CHECK_STATUS(neuboot_run("missing.bin"), NEU_ERR_NOT_FOUND);
-    CHECK_STATUS(neuboot_run("empty.bin"), NEU_ERR_INVALID);
-    CHECK_STATUS(neuboot_run("bad.bin"), NEU_ERR_INVALID);
-    CHECK_STATUS(neuboot_run("trunc.bin"), NEU_ERR_INVALID);
-    CHECK_STATUS(neuboot_run("sys.bin"), NEU_ERR_INVALID);
-    CHECK_STATUS(neuboot_run("notes.txt"), NEU_ERR_INVALID);
-    CHECK_STATUS(process_list(), NEU_OK); /* still empty: nothing was created */
+    CHECK_STATUS(neuboot_run("helloworld"), NEU_OK);
+    CHECK_STATUS(process_list(), NEU_OK);   /* 已回收，表是空的 */
 
-    section("boot loader: successful load");
+    section("进程：创建长驻进程并 stop");
 
-    CHECK_STATUS(neuboot_run("demo.bin"), NEU_OK);
+    CHECK_STATUS(fs_read("worker", &image, &image_size), NEU_OK);
+    CHECK_STATUS(process_create(NULL, image, image_size, &pid),
+                 NEU_ERR_INVALID);
+    CHECK_STATUS(process_create("worker", NULL, image_size, &pid),
+                 NEU_ERR_INVALID);
+    CHECK_STATUS(process_create("worker", image, 0, &pid), NEU_ERR_INVALID);
+    CHECK_STATUS(process_create("worker", image, image_size, NULL),
+                 NEU_ERR_INVALID);
+
+    pid = -1;
+    CHECK_STATUS(process_create("worker", image, image_size, &pid), NEU_OK);
+    CHECK(pid > 0);
     CHECK_STATUS(process_list(), NEU_OK);
 
-    section("boot loader: the process owns a copy of the image");
+    CHECK_STATUS(process_stop(pid), NEU_OK);
+    CHECK_STATUS(process_stop(pid), NEU_ERR_NOT_FOUND);
 
-    CHECK_STATUS(fs_read("demo.bin", &image, &image_size), NEU_OK);
-    CHECK_STATUS(fs_delete("demo.bin"), NEU_OK);
-    CHECK_STATUS(neuboot_run("demo.bin"), NEU_ERR_NOT_FOUND);
-    CHECK_STATUS(process_list(), NEU_OK); /* earlier process is unaffected */
+    section("进程：最多 5 个");
 
-    fs_shutdown();
-    CHECK_STATUS(fs_init(), NEU_OK); /* demo.bin is back */
+    for (i = 0; i < NEU_MAX_PROCESSES; ++i) {
+        CHECK_STATUS(process_create("worker", image, image_size, &pid), NEU_OK);
+    }
+    CHECK_STATUS(process_create("worker", image, image_size, &pid),
+                 NEU_ERR_FULL);
 
-    section("boot loader: guest session is denied");
-
-    use_user("guest");
-    CHECK(strcmp(security_current_user(), "guest") == 0);
-    CHECK_STATUS(security_check("run", "demo.bin"), NEU_ERR_PERMISSION);
-    CHECK_STATUS(neuboot_run("demo.bin"), NEU_ERR_PERMISSION);
-    CHECK_STATUS(fs_delete("notes.txt"), NEU_ERR_PERMISSION);
-    CHECK_STATUS(fs_list(), NEU_OK);
-
-    section("boot loader: admin session may modify protected files");
-    use_user("admin");
-    CHECK(strcmp(security_current_user(), "admin") == 0);
-    CHECK_STATUS(security_check("delete", "sys.bin"), NEU_OK);
-    CHECK_STATUS(fs_copy("notes.txt", "admin-copy.txt"), NEU_OK);
-
-    use_user("student");
+    /* 杀掉所有还活着的子进程，避免留下孤儿 */
+    process_shutdown();
+    CHECK_STATUS(process_init(), NEU_OK);
 }
 
 /* ------------------------------------------------------------------ */
 
 int main(void)
 {
-    printf("NeuMiniOS tests (version %s)\n", NEU_VERSION);
+    printf("NeuMiniOS 模块测试（版本 %s）\n", NEU_VERSION);
 
-    if (fs_init() != NEU_OK || security_init() != NEU_OK ||
-        process_init() != NEU_OK || neuboot_init() != NEU_OK) {
-        fputs("Error: subsystem initialisation failed.\n", stderr);
+    /* 和 main.c 一样的启动顺序：security -> process -> neuboot(装载) */
+    if (security_init() != NEU_OK) {
+        fputs("初始化 security 失败\n", stderr);
+        return EXIT_FAILURE;
+    }
+    if (process_init() != NEU_OK) {
+        fputs("初始化 process 失败\n", stderr);
+        return EXIT_FAILURE;
+    }
+    if (neuboot_init("disk") != NEU_OK) {
+        fputs("初始化 NeuBoot 失败（是不是没在项目根目录跑？）\n", stderr);
         return EXIT_FAILURE;
     }
 
-    test_image_format();
-    test_security();
+    test_boot_and_image();
     test_file_system();
-    test_processes();
-    test_neuboot();
+    test_security();
+    test_process();
 
     neuboot_shutdown();
     process_shutdown();
     security_shutdown();
-    fs_shutdown();
 
-    printf("\n%d checks, %d failure(s).\n", checks, failures);
+    printf("\n%d 项检查，%d 个失败。\n", checks, failures);
     if (failures != 0) {
         puts("TEST RESULT: FAIL");
         return EXIT_FAILURE;
     }
-
     puts("TEST RESULT: PASS");
     return EXIT_SUCCESS;
 }

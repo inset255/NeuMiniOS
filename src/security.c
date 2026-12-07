@@ -1,167 +1,181 @@
+/*
+ * security.c -- NeuMiniOS 安全子系统
+ *
+ * 照 Coursework Guide S9 做：
+ *
+ *   login <user> <password>
+ *     - Keep a list of users and their passwords.       -> users[]
+ *     - Remember who is logged in.                      -> current_user
+ *     - A successful login logs out the user before.    -> 直接覆盖 current_user
+ *
+ *   protect <file> <user>
+ *     - Only the root user can use protect.             -> 检查 current_user
+ *     - It lets that user view or run the file.         -> 白名单 + security_check
+ *     - Use it again to give more users access.         -> fs_protect 追加
+ *     - No other user, apart from root, can use it.     -> 默认拒绝
+ *     - Every file starts unprotected.                  -> FileEntry 初始为 0
+ *
+ * 数据放在两个地方：
+ *   用户表、当前用户   —— 在这个文件里
+ *   每个文件的保护信息 —— 在 FileEntry 里（fs.c 定义），本文件只通过
+ *                        fs_lookup() 读、通过 fs_protect()/fs_unprotect() 写
+ */
+
 #include "security.h"
+#include "file_system.h"
 #include "neu_common.h"
 
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
-/*
- * A deliberately small, explicit security model.
- *
- * Permissions are bit flags; a session has one user; operations need a set of
- * bits; a few resources are additionally "protected" and may only be modified
- * by an admin session. There is no authentication yet: the session user comes
- * from the NEUMINIOS_USER environment variable and defaults to "student".
- * When the Security owner adds a login command, only security_init() and the
- * user table below need to change.
- */
+typedef struct {
+    char name[NEU_MAX_NAME_LEN];
+    char password[NEU_MAX_NAME_LEN];
+} User;
 
-#define SEC_READ 0x01u
-#define SEC_WRITE 0x02u
-#define SEC_EXEC 0x04u
-#define SEC_ADMIN 0x08u
-
-typedef struct SecurityUser {
-    const char *name;
-    unsigned int permissions;
-} SecurityUser;
-
-typedef struct SecurityRule {
-    const char *operation;
-    unsigned int required;
-} SecurityRule;
-
-static const SecurityUser users[] = {
-    {"student", SEC_READ | SEC_WRITE | SEC_EXEC},
-    {"guest", SEC_READ},
-    {"admin", SEC_READ | SEC_WRITE | SEC_EXEC | SEC_ADMIN},
-};
-
-/* Operations named by docs/INTERFACES.md. */
-static const SecurityRule rules[] = {
-    {"list", SEC_READ},
-    {"view", SEC_READ},
-    {"plist", SEC_READ},
-    {"copy", SEC_WRITE},
-    {"delete", SEC_WRITE},
-    {"rename", SEC_WRITE},
-    {"run", SEC_EXEC},
-    {"stop", SEC_EXEC},
-};
-
-/* Resources no ordinary session may delete, rename or overwrite. */
-static const char *const protected_resources[] = {
-    "sys.bin",
-    "kernel.bin",
-};
-
-static const SecurityUser *current_user = NULL;
+static User users[NEU_MAX_USERS];
+static int user_count = 0;
+static char current_user[NEU_MAX_NAME_LEN] = "guest";
 static int security_ready = 0;
-
-static const SecurityUser *find_user(const char *name)
-{
-    size_t i;
-
-    for (i = 0; i < sizeof users / sizeof users[0]; ++i) {
-        if (strcmp(users[i].name, name) == 0) {
-            return &users[i];
-        }
-    }
-
-    return NULL;
-}
-
-static const SecurityRule *find_rule(const char *operation)
-{
-    size_t i;
-
-    for (i = 0; i < sizeof rules / sizeof rules[0]; ++i) {
-        if (strcmp(rules[i].operation, operation) == 0) {
-            return &rules[i];
-        }
-    }
-
-    return NULL;
-}
-
-static int is_protected(const char *resource)
-{
-    size_t i;
-
-    for (i = 0; i < sizeof protected_resources / sizeof protected_resources[0];
-         ++i) {
-        if (strcmp(protected_resources[i], resource) == 0) {
-            return 1;
-        }
-    }
-
-    return 0;
-}
 
 int security_init(void)
 {
-    const char *requested = getenv("NEUMINIOS_USER");
-    const SecurityUser *user;
+    static const char *const defaults[][2] = {
+        { "guest", "guest" },
+        { "root",  "root"  },
+        { "alice", "1234"  }
+    };
+    size_t i;
 
-    security_ready = 0;
-    current_user = NULL;
+    memset(users, 0, sizeof users);
+    user_count = 0;
 
-    if (requested == NULL || requested[0] == '\0') {
-        requested = "student";
+    for (i = 0; i < sizeof defaults / sizeof defaults[0]; ++i) {
+        strncpy(users[user_count].name, defaults[i][0], NEU_MAX_NAME_LEN - 1);
+        strncpy(users[user_count].password, defaults[i][1], NEU_MAX_NAME_LEN - 1);
+        ++user_count;
     }
 
-    user = find_user(requested);
-    if (user == NULL) {
-        printf("[SEC] Unknown user '%s'; falling back to 'student'.\n",
-               requested);
-        user = find_user("student");
-    }
-    if (user == NULL) {
-        return NEU_ERR_INVALID;
-    }
+    /* Coursework Guide S10 第 4 步：开机就是 guest */
+    memset(current_user, 0, sizeof current_user);
+    strncpy(current_user, "guest", NEU_MAX_NAME_LEN - 1);
 
-    current_user = user;
     security_ready = 1;
-    printf("[SEC] Session user: %s\n", current_user->name);
     return NEU_OK;
 }
 
 void security_shutdown(void)
 {
+    memset(users, 0, sizeof users);
+    user_count = 0;
+    memset(current_user, 0, sizeof current_user);
+    strncpy(current_user, "guest", NEU_MAX_NAME_LEN - 1);
     security_ready = 0;
-    current_user = NULL;
-}
-
-int security_check(const char *operation, const char *resource)
-{
-    const SecurityRule *rule;
-
-    if (!security_ready || current_user == NULL) {
-        return NEU_ERR_INVALID;
-    }
-    if (operation == NULL || operation[0] == '\0') {
-        return NEU_ERR_INVALID;
-    }
-
-    rule = find_rule(operation);
-    if (rule == NULL) {
-        return NEU_ERR_INVALID;
-    }
-
-    if ((current_user->permissions & rule->required) != rule->required) {
-        return NEU_ERR_PERMISSION;
-    }
-
-    if (resource != NULL && (rule->required & SEC_WRITE) != 0u &&
-        is_protected(resource) &&
-        (current_user->permissions & SEC_ADMIN) == 0u) {
-        return NEU_ERR_PERMISSION;
-    }
-
-    return NEU_OK;
 }
 
 const char *security_current_user(void)
 {
-    return current_user != NULL ? current_user->name : "nobody";
+    return current_user;
+}
+
+int security_login(const char *user, const char *password)
+{
+    int i;
+
+    if (!security_ready || user == NULL || password == NULL ||
+        user[0] == '\0' || password[0] == '\0') {
+        return NEU_ERR_INVALID;
+    }
+
+    for (i = 0; i < user_count; ++i) {
+        if (strcmp(users[i].name, user) != 0) {
+            continue;
+        }
+        if (strcmp(users[i].password, password) != 0) {
+            return NEU_ERR_AUTH;
+        }
+
+        /* 登录成功就顶掉前一个人：这正是"上一次登录被登出"的实现 */
+        memset(current_user, 0, sizeof current_user);
+        strncpy(current_user, users[i].name, NEU_MAX_NAME_LEN - 1);
+        return NEU_OK;
+    }
+
+    return NEU_ERR_AUTH;
+}
+
+int security_protect(const char *file, const char *user)
+{
+    if (!security_ready) {
+        return NEU_ERR_INVALID;
+    }
+    if (strcmp(current_user, "root") != 0) {
+        return NEU_ERR_PERMISSION;
+    }
+    return fs_protect(file, user);
+}
+
+int security_unprotect(const char *file)
+{
+    if (!security_ready) {
+        return NEU_ERR_INVALID;
+    }
+    if (strcmp(current_user, "root") != 0) {
+        return NEU_ERR_PERMISSION;
+    }
+    return fs_unprotect(file);
+}
+
+/*
+ * 全系统唯一的权限判断入口。
+ *
+ * root 永远放行；文件没被保护就放行；被保护时只有白名单里的人能用。
+ * "run" 额外要求文件是程序——数据文件不能 run。
+ */
+int security_check(const char *operation, const char *resource)
+{
+    const FileEntry *entry;
+    int want_run;
+    int i;
+
+    if (!security_ready || operation == NULL || operation[0] == '\0') {
+        return NEU_ERR_INVALID;
+    }
+
+    /* 这三条命令不针对具体文件，放行 */
+    if (strcmp(operation, "list") == 0 ||
+        strcmp(operation, "plist") == 0 ||
+        strcmp(operation, "stop") == 0) {
+        return NEU_OK;
+    }
+
+    if (resource == NULL || resource[0] == '\0') {
+        return NEU_ERR_INVALID;
+    }
+
+    want_run = (strcmp(operation, "run") == 0);
+
+    entry = fs_lookup(resource);
+    if (entry == NULL) {
+        return NEU_ERR_NOT_FOUND;
+    }
+
+    if (want_run && !entry->executable) {
+        return NEU_ERR_INVALID;
+    }
+
+    if (strcmp(current_user, "root") == 0) {
+        return NEU_OK;
+    }
+    if (!entry->is_protected) {
+        return NEU_OK;
+    }
+
+    for (i = 0; i < entry->allowed_count; ++i) {
+        if (strcmp(entry->allowed[i], current_user) == 0) {
+            return NEU_OK;
+        }
+    }
+
+    return NEU_ERR_PERMISSION;
 }

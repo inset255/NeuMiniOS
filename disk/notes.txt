@@ -1,0 +1,11 @@
+NeuMiniOS demo notes.
+
+This file lives inside the Disk Image, not on the Linux disk.
+NeuBoot loaded it from the "disk" folder when the system started.
+
+Try these:
+  view notes.txt
+  copy notes.txt backup.txt
+  rename backup.txt notes2.txt
+  delete notes2.txt
+  list
