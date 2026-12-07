@@ -129,8 +129,7 @@ NeuMiniOS/
 │   ├── INTERFACES.md     # 接口合同：状态码/所有权/权限矩阵/每个函数的契约
 │   ├── TUTORIAL.md       # 从零开始：装 WSL → 编译 → 运行 → 演示
 │   ├── SETUP.md          # 环境搭建速查 + 排错表
-│   ├── GIT_WORKFLOW.md   # 版本管理：分支、提交规范、回退、换行约定、CI
-│   ├── COLLABORATION.md  # 多人协作：加协作者、PR、冲突处理、贡献统计
+│   ├── GIT.md            # Git 协作总则：分支/提交/冲突/回退/PR/CI（唯一 git 文档）
 │   └── REVIEW1-NeuBoot.md # Review 1 准备：NeuBoot 问答稿（Student 4）
 ├── include/              # 6 个头文件（4 个模块各一个 + 2 个公共）
 │   ├── neu_common.h      # 状态码、容量常量、版本号

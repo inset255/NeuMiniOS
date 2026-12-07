@@ -201,7 +201,7 @@ make                # 只编译
 | `run` 报找不到程序 | `disk/` 里的可执行文件没编译 | `make`（它会同时编译 `disk/helloworld` 和 `disk/worker`） |
 | PowerShell 里 `.\neuromini` 报错 | Windows 没有 `fork()` | 必须走 `wsl`，没有别的办法 |
 | `Error: stop failed: not found.` | `stop` 的 ID 不对 | 先 `plist`，用 **ID** 列的数字 |
-| `Permission denied (publickey)` | 队友的 SSH 密钥没加到 GitHub | 见 [COLLABORATION.md](COLLABORATION.md) 第 2.4 节 |
+| `Permission denied (publickey)` | 队友的 SSH 密钥没加到 GitHub | 见 [GIT.md](GIT.md) 第 2.3 节 |
 
 ---
 
