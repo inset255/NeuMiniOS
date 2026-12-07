@@ -64,6 +64,8 @@ $
 > **只能跑在 Linux / WSL 上**：`fork`、`execl`、`opendir` 都是 POSIX 系统调用，
 > Windows 原生没有它们，所以本项目**没有** Windows 构建脚本。
 
+只需要把程序跑起来看效果？看 **[docs/QUICKSTART.md](docs/QUICKSTART.md)**（一页纸：三种启动方式 + 演示流程 + 排错表）。
+
 环境没有装好？看 [docs/TUTORIAL.md](docs/TUTORIAL.md)（从零装 WSL → 编译 → 跑通）。
 
 ---
@@ -114,6 +116,7 @@ NeuMiniOS/
 ├── README.md
 ├── HANDOFF.md            # 交接：改了什么、验证到什么程度、还差什么
 ├── docs/
+│   ├── QUICKSTART.md     # 启动速查：三种启动方式、演示流程、排错表
 │   ├── MODULES.md        # 四个模块的分工、边界、各自的自测清单
 │   ├── INTERFACES.md     # 接口合同：状态码/所有权/权限矩阵/每个函数的契约
 │   ├── TUTORIAL.md       # 从零开始：装 WSL → 编译 → 运行 → 演示
