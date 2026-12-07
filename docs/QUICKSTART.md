@@ -13,7 +13,9 @@
 0.3.0 的 `run` 命令用真实的 `fork()` + `execl()`，**Windows 的 PowerShell / CMD 里没有这个系统调用**，
 所以不能直接双击 `neuromini`，也不能在 Windows 终端里 `.\neuromini`。必须进 WSL。
 
-> 旧版本（0.2.0）有 `build.ps1` / `run.ps1`，0.3.0 已经删掉了。
+> 旧版本（0.2.0）的 `build.ps1` / `run.ps1` 是给 Windows 原生编译用的，0.3.0 已经删掉。
+> 现在仓库根目录的 `run.ps1` 换成了**一个 WSL 启动器**（进 WSL → `make` → `./neuromini`），
+> 可以直接在 PowerShell 里用。
 
 ---
 
@@ -22,6 +24,18 @@
 ### 方式一：PowerShell 里一行直达
 
 最省事，适合"我就想看一眼"：
+
+```powershell
+.\run.ps1
+```
+
+它等价于：
+
+```powershell
+wsl -e bash -lc "cd '/mnt/d/operation system/NeuMiniOS' && make && ./neuromini"
+```
+
+也可以不编译、直接跑已经编好的版本：
 
 ```powershell
 wsl -d Ubuntu --cd "D:\operation system\NeuMiniOS" ./neuromini
@@ -168,7 +182,7 @@ make                # 只编译
 |---|---|
 | `make` | 编译 `neuromini` + `disk/` 下两个演示程序 |
 | `make run` | 编译并运行 |
-| `make test` | 122 项模块测试 |
+| `make test` | 126 项模块测试 |
 | `make smoke` | 用 `tests/smoke_input.txt` 跑一遍 |
 | `make check` | `test` + `smoke` |
 | `make clean` | 清理产物（含 `/tmp/neu_run_*`） |
@@ -202,11 +216,11 @@ make check && python3 tests/cli_test.py
 期望看到：
 
 ```text
-122 项检查，0 个失败。
+126 项检查，0 个失败。
 TEST RESULT: PASS
 ...
 10/10 个 CLI 场景通过。
 CLI RESULT: PASS
 ```
 
-基线（2026-12-07，GCC 15.2.0 / GNU Make 4.4.1）：**0 warning、122 项检查全过、10/10 CLI 场景过**。
+基线（2026-12-07，GCC 15.2.0 / GNU Make 4.4.1）：**0 warning、126 项检查全过、10/10 CLI 场景过**。

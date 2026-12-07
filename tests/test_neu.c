@@ -202,6 +202,16 @@ static void test_security(void)
     CHECK_STATUS(security_login(NULL, "x"), NEU_ERR_INVALID);
     CHECK_STATUS(security_login("root", NULL), NEU_ERR_INVALID);
 
+    section("安全：引导阶段显式把会话设成 guest（S10 第 4 步）");
+
+    /* 先真的登进 root，再调引导接口，证明"设置动作"确实生效，
+     * 而不是碰巧 security_init() 的默认值就是 guest。 */
+    CHECK_STATUS(security_login("root", "root"), NEU_OK);
+    CHECK(strcmp(security_current_user(), "root") == 0);
+
+    CHECK_STATUS(security_set_boot_user(), NEU_OK);
+    CHECK(strcmp(security_current_user(), "guest") == 0);
+
     section("安全：guest 不能用 protect");
 
     CHECK_STATUS(security_protect("notes.txt", "alice"), NEU_ERR_PERMISSION);

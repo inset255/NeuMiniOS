@@ -43,7 +43,7 @@ jobs:
       - name: 编译
         run: make all
 
-      # tests/test_neu.c：122 项检查，是必须通过的测试。
+      # tests/test_neu.c：126 项检查，是必须通过的测试。
       - name: 单元测试
         run: make test
 

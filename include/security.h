@@ -26,6 +26,17 @@ int security_check(const char *operation, const char *resource);
 /* 当前登录的用户名，永不为 NULL。NeuBoot 之后是 "guest"。 */
 const char *security_current_user(void);
 
+/*
+ * 引导阶段专用：把当前会话设成 guest（Coursework Guide S10 第 4 步）。
+ *
+ * 由 NeuBoot 在开机时调用一次，让"设置用户为 guest"成为引导器主动执行的动作，
+ * 而不是依赖 security_init() 的默认值（默认值哪天改了，第 4 步就会静默失效）。
+ *
+ * 刻意**不接收参数**：它只能是 guest，不能被当成"把任意用户设为当前用户"的旁路
+ * （否则任何调用方都能免密变成 root）。正常切换用户请走 security_login()。
+ */
+int security_set_boot_user(void);
+
 /* 成功返回 NEU_OK；用户名或密码错返回 NEU_ERR_AUTH。 */
 int security_login(const char *user, const char *password);
 

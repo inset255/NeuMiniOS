@@ -4,7 +4,7 @@
 - 项目路径：`D:\operation system\NeuMiniOS`
 - 当前版本：**0.3.0**
 - 当前阶段：**作业要求的十条命令、四个子系统、两项加分功能全部实现，
-  已在 WSL2 Ubuntu + GCC 15.2.0 上完整验证（0 warning / 122 checks / 10 个 CLI 场景 / ASan 干净）**
+  已在 WSL2 Ubuntu + GCC 15.2.0 上完整验证（0 warning / 126 checks / 10 个 CLI 场景 / ASan 干净）**
 - 截止时间：**2026-12-16 23:59 CST**
 
 > 分工到人的说明看 [docs/MODULES.md](docs/MODULES.md)；
@@ -17,7 +17,7 @@
 
 **这一轮最重要的事：拿到了官方 Coursework Guide，发现 0.2.0 有五处和作业要求硬冲突，
 于是把整个工程迁移到 0.3.0——现在十条命令、Disk Image + 链表、真 fork + exec、
-用户/权限、五步引导全部对齐作业说明，并且有 122 项自动测试兜底。**
+用户/权限、五步引导全部对齐作业说明，并且有 126 项自动测试兜底。**
 
 不是"加功能"，是"改对了方向"。
 
@@ -33,7 +33,7 @@
 | 4 | CLI 改 `$` 提示符 + 补命令 | 十条命令 + `help`/`exit`/`unprotect` |
 | 5 | **修 run 的输出顺序**（本轮新改） | 见第 5 节第 1 条 |
 | 6 | **加 worker 长驻程序**（本轮新改） | `disk/worker.c`，让 `plist` / `stop` 有东西可演示 |
-| 7 | 重写测试 | `tests/test_neu.c` 适配新接口（122 项）；`tests/cli_test.py` 重写（10 个场景） |
+| 7 | 重写测试 | `tests/test_neu.c` 适配新接口（126 项）；`tests/cli_test.py` 重写（10 个场景） |
 | 8 | 重写文档 | README / MODULES / INTERFACES / HANDOFF |
 
 **0.2.0 的五处偏差（现已全部修正）**
@@ -55,10 +55,10 @@
 | 检查 | 命令 | 结果 |
 |---|---|---|
 | 编译 | `make clean && make` | **0 error / 0 warning**（`-Wall -Wextra -Wpedantic`，7 个 `.c` + 2 个演示程序） |
-| 模块测试 | `make test` | **122 项检查，0 个失败。TEST RESULT: PASS** |
+| 模块测试 | `make test` | **126 项检查，0 个失败。TEST RESULT: PASS** |
 | 端到端 CLI | `python3 tests/cli_test.py` | **10/10 个 CLI 场景通过。CLI RESULT: PASS** |
 | 冒烟 | `make smoke` | 退出码 0，十条命令全跑通 |
-| 内存 / UB | `-fsanitize=address,undefined` + `detect_leaks=1` | 跑完 122 项，**无任何 sanitizer 报告** |
+| 内存 / UB | `-fsanitize=address,undefined` + `detect_leaks=1` | 跑完 126 项，**无任何 sanitizer 报告** |
 | 进程清理 | 退出后 `ls /tmp/neu_run_*`、`pgrep worker` | **无残留文件、无残留子进程** |
 
 复现命令：
@@ -100,7 +100,7 @@ NeuMiniOS/
 
 ---
 
-## 5. 本轮两个代码改动（除迁移以外）
+## 5. 本轮的三个代码改动（除迁移以外）
 
 ### 5.1 `run` 的输出顺序（`src/process.c`）
 
@@ -136,6 +136,55 @@ $ plist
 `worker` 打印一行后 `sleep(30)`，专门用来演示 `plist` / `stop`。
 `make` 会自动把 `disk/hello.c` 和 `disk/worker.c` 编成可执行文件放进 `disk/`。
 
+### 5.3 S10 第 4 步改成"真的设置"，不只是打印
+
+**问题（组员审查时发现）**：`neuboot_init()` 第 4 步原来只是
+`printf("...logged in as %s", security_current_user())`——
+也就是说，**"设置用户为 guest"这个动作其实没发生在引导器里**，
+它依赖 `security_init()` 默认值恰好是 guest。默认值一改，第 4 步会**静默失效**，
+和 S10 "Set the logged-in user to guest" 对不上。
+
+**修法**：安全模块新增一个**不带参数**的引导专用接口：
+
+```c
+int security_set_boot_user(void);   /* 固定只能设成 guest */
+```
+
+`neuboot_init()` 第 4 步调用它并检查返回值；失败就 `fs_shutdown()` 回滚并中止启动。
+
+**为什么不直接写 `security_set_user("guest")`？**
+带参数就意味着任何人都能传 `"root"` 免密提权，安全模块会形同虚设。
+固定成 guest、不给参数，就把"引导阶段的合法动作"和"非法提权"从接口上区分开了。
+
+**怎么证明它真生效**：`make test` 里加了一段——
+
+```c
+login("root","root") → 当前用户是 root
+security_set_boot_user() → 当前用户回到 guest
+```
+
+不是靠"默认值碰巧对"，而是靠断言。
+
+### 5.4 变更归属：谁的文件被谁动过（要通知谁）
+
+> 每个模块由一个人负责（见 [docs/MODULES.md](docs/MODULES.md)）。
+> 动了别人负责的文件，**必须当面/群里说一声**——Task 2 是个人评分，
+> 他要是解释不了自己那个文件，代码再对也拿不到分。
+
+| 文件 | 归属 | 动过它的事 | 需要谁 review |
+|---|---|---|---|
+| `include/security.h` `src/security.c` | 组员 3 · 安全 | 新增 `security_set_boot_user()`（无参数） | 组员 3 |
+| `src/neuboot.c` | 组员 4 · NeuBoot | S10 第 4 步改为显式调用上面的接口 | 组员 4 |
+| `src/process.c` | 组员 1 · 进程管理 | `fork` 后轮询 `waitpid` 约 100 ms，修 `Hello World` 输出顺序 | 组员 1 |
+| `disk/worker.c`、`Makefile` | 组员 1 · 进程管理 | 新增长驻演示程序 + 编译规则 | 组员 1 |
+| `src/file_system.c` | 组员 2 · 文件管理 | 0.3.0 迁移时整体替换（不是他写的） | **组员 2 必须自己读一遍** |
+| `src/main.c` `src/common.c` | 全组 | CLI 与公共代码 | 全体 |
+| `tests/*` `docs/*` | 全组 | 测试与文档 | 全体 |
+
+> ⚠️ 0.3.0 迁移把 `src/*.c` 全部换成了新版本。**下面四个人每人都要"认领"
+> 并读透自己那个文件**，否则 Meeting 1 的「Progress and Individual Contribution（40%）」
+> 和 Meeting 2 的「Code Explanation（30%）」都拿不到分。
+
 ---
 
 ## 6. 关键设计决策（面谈会被问）
@@ -148,6 +197,7 @@ $ plist
 | **副本继承保护设置** | 否则 `copy 受保护文件 新名字` 就成了绕过权限的后门 |
 | **`process.c` 不认识文件系统** | 它只吃"内存里的程序字节"，由 NeuBoot 递过来；换实现不影响它，也能单独测试 |
 | **`security_check()` 是唯一授权入口** | 只在 CLI 判断的话，将来多一个调用方就绕过去了 |
+| **`security_set_boot_user()` 不带参数** | S10 第 4 步必须由引导器**主动执行**；但带参数就等于开放免密提权。固定成 guest 最安全 |
 | **执行前 `chmod 0700`** | `fopen` 建的文件默认没有 `x` 位，`execl` 会返回 `EACCES` |
 | **fork 前 `fflush(stdout)`** | 子进程会复制父进程的 stdout 缓冲区，不刷新会重复打印 |
 | **`-D_POSIX_C_SOURCE=200809L`** | `-std=c11` 下 glibc 隐藏 `fork`/`kill`/`opendir`；用 `-std=gnu11` 是 GNU 方言，不推荐 |
@@ -189,7 +239,7 @@ $ plist
 
 - [ ] `wsl` 进入 Ubuntu，`cd "/mnt/d/operation system/NeuMiniOS"`
 - [ ] `make clean && make` → 0 warning
-- [ ] `make test` → `122 项检查，0 个失败。TEST RESULT: PASS`
+- [ ] `make test` → `126 项检查，0 个失败。TEST RESULT: PASS`
 - [ ] `python3 tests/cli_test.py` → `10/10`
 - [ ] `./neuromini` → 看到五步启动信息，`$` 提示符
 - [ ] `run helloworld` → 打印 `Hello World`

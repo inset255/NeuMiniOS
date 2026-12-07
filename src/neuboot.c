@@ -123,7 +123,21 @@ int neuboot_init(const char *folder)
     printf("[BOOT] 3. file list built: %d file(s), %zu of %d bytes used\n",
            fs_count(), fs_used(), (int)NEU_DISK_SIZE);
 
-    /* ---- 第 4 步：第一个用户 ---- */
+    /*
+     * ---- 第 4 步：Set the logged-in user to guest ----
+     *
+     * 这里主动调用 security_set_boot_user()，而不是"读一下当前是谁然后打印"。
+     * 原因：如果第 4 步只是打印，那么 security_init() 的默认值一改，
+     * 引导器就会静默地启动成别的用户，作业 S10 第 4 步等于没实现。
+     * 现在这一步是**真的执行了设置动作**，返回值也检查。
+     */
+    status = security_set_boot_user();
+    if (status != NEU_OK) {
+        printf("[BOOT]    error: cannot set the boot user (%s)\n",
+               neu_status_string(status));
+        fs_shutdown();                  /* 第 1 步已经分配了 Disk Image */
+        return status;
+    }
     printf("[BOOT] 4. logged in as %s\n", security_current_user());
 
     /* ---- 第 5 步：CLI 由 main 调 ---- */

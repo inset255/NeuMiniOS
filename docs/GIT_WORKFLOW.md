@@ -151,7 +151,7 @@ fs_copy() 在目标槽位已满时提前返回，但此时 src 的临时缓冲�
 
 ```bash
 make clean && make              # 必须 0 warning
-make check                      # 122 项模块测试 + 冒烟测试
+make check                      # 126 项模块测试 + 冒烟测试
 python3 tests/cli_test.py       # CLI 端到端（10 个场景）
 ```
 
@@ -226,7 +226,7 @@ Makefile:28: *** missing separator.  Stop.
 | 步骤 | 命令 | 校验内容 |
 |---|---|---|
 | 编译 | `make all` | 源码能过 `-std=c11 -Wall -Wextra -Wpedantic` |
-| 单元测试 | `make test` | `tests/test_neu.c` 的 122 项检查 |
+| 单元测试 | `make test` | `tests/test_neu.c` 的 126 项检查 |
 | 冒烟测试 | `make smoke` | 把 `tests/smoke_input.txt` 喂给程序，确认能正常启动退出 |
 | CLI 端到端 | `python3 tests/cli_test.py` | 10 个用户视角场景 |
 

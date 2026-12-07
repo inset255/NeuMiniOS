@@ -151,7 +151,8 @@ int fs_add(const char *name, const void *data, size_t size, int executable);
 
 | 函数 | 行为 | 主要错误 |
 |---|---|---|
-| `security_init()` | 建用户表；当前用户置为 **guest**（S10 第 4 步） | — |
+| `security_init()` | 建用户表，并给一个安全的默认会话（内部调用 `security_set_boot_user()`） | — |
+| `security_set_boot_user()` | **把会话设成 guest**（无参数，引导阶段专用）。S10 第 4 步由 NeuBoot 显式调用 | `INVALID` |
 | `security_shutdown()` | 清空用户表 | — |
 | `security_current_user()` | 返回当前用户名，**永不为 NULL** | — |
 | `security_login(user, password)` | 校验通过才切换当前用户（等于把前一个人登出） | `INVALID` `AUTH` |
@@ -190,6 +191,15 @@ int fs_add(const char *name, const void *data, size_t size, int executable);
 2. **非 root 调 `protect`/`unprotect` 一律返回 `PERMISSION`**，即使文件不存在——
    这样非 root 无法用这两个命令探测文件系统里有什么。
 
+### 为什么 `security_set_boot_user()` 不带参数
+
+作业 S10 第 4 步要求 **"Set the logged-in user to guest"**，所以这一步必须是
+**引导器主动执行的动作**，不能只靠 `security_init()` 的默认值——
+默认值哪天改了，引导器就会静默启动成别的用户。
+
+但如果写成 `security_set_user("guest")`（带参数），任何调用方都能传 `"root"` 免密提权，
+安全模块就形同虚设。所以这个接口**固定只能设成 guest**，没有任何参数。
+
 ---
 
 ## 8. Process Management
@@ -215,7 +225,7 @@ int fs_add(const char *name, const void *data, size_t size, int executable);
 
 | 函数 | 行为 |
 |---|---|
-| `neuboot_init(folder)` | 五步：建 Disk Image → 扫文件夹装载 → 建好文件链表（打印统计）→ 提示当前用户是 guest → 打印"starting the CLI"。`folder` 为 NULL 或空时用 `"disk"` |
+| `neuboot_init(folder)` | 五步：①建 Disk Image ②扫文件夹装载 ③建好文件链表（打印统计）④**调用 `security_set_boot_user()` 把会话设为 guest**（失败则回滚 Disk Image 并返回错误）⑤打印"starting the CLI"。`folder` 为 NULL 或空时用 `"disk"` |
 | `neuboot_run(filename)` | 顺序：`security_check("run")` → `fs_read` → `process_create` → 打印 `[BOOT] Loaded '<x>' as PID <n>.` |
 | `neuboot_shutdown()` | 打印 `[BOOT] shutdown.` 并调用 `fs_shutdown()` |
 
@@ -246,7 +256,7 @@ int fs_add(const char *name, const void *data, size_t size, int executable);
 
 | 命令 | 在测什么 |
 |---|---|
-| `make test` | 122 项模块检查：装载、文件链表、权限矩阵、fork/exec、5 个上限 |
+| `make test` | 126 项模块检查：装载、文件链表、权限矩阵、fork/exec、5 个上限 |
 | `make smoke` | 用 `tests/smoke_input.txt` 跑一遍十条命令，眼看输出 |
 | `python3 tests/cli_test.py` | 10 个端到端场景，断言用户看到的文字（只能 Linux/WSL 跑） |
 
@@ -259,4 +269,5 @@ int fs_add(const char *name, const void *data, size_t size, int executable);
 | 版本 | 变化 |
 |---|---|
 | 0.2.0-skeleton | CLI 骨架 + 四模块占位。`neu>` 提示符，8 条命令 |
-| 0.3.0 | 提示符改 `$`，补 `login`/`protect`/`unprotect`（共 10 + 1 条）；<br>文件表改 **64 KB Disk Image + 链表** 并加每文件安全字段；<br>`run` 改真 **fork + execl**；<br>NeuBoot 改**从 `disk/` 文件夹装载**并把初始用户设为 guest；<br>`neuboot_init` 增加 `folder` 参数，新增 9 个函数（见各表）；<br>构建加 `-D_POSIX_C_SOURCE=200809L` |
+| 0.3.0 | 提示符改 `$`，补 `login`/`protect`/`unprotect`（共 10 + 1 条）；<br>文件表改 **64 KB Disk Image + 链表** 并加每文件安全字段；<br>`run` 改真 **fork + execl**；<br>NeuBoot 改**从 `disk/` 文件夹装载**，S10 第 4 步改为显式调用 `security_set_boot_user()`；<br>`neuboot_init` 增加 `folder` 参数，新增 10 个函数（见各表）；<br>构建加 `-D_POSIX_C_SOURCE=200809L` |
+| 0.3.0 之后的修订 | ① `run` 输出顺序：fork 后等 ~100 ms 收割秒退程序；② 新增 `disk/worker.c` 演示 `plist`/`stop`；<br>③ **新增 `security_set_boot_user()`**——S10「设置用户为 guest」由 NeuBoot 主动执行，<br>不再依赖 `security_init()` 的默认值；④ 测试 122 → 126 项 |

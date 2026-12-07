@@ -56,11 +56,28 @@ int security_init(void)
         ++user_count;
     }
 
-    /* Coursework Guide S10 第 4 步：开机就是 guest */
+    security_ready = 1;
+
+    /*
+     * 这里给一个安全的默认值，让"没有引导器"的单元测试也能直接用。
+     * 但开机时真正执行 S10 第 4 步的是 neuboot_init() 对
+     * security_set_boot_user() 的显式调用——不依赖这个默认值。
+     */
+    return security_set_boot_user();
+}
+
+/*
+ * 开机把会话设成 guest（S10 第 4 步）。
+ * 无参数：只能设成 guest，不能用来免密提权。
+ */
+int security_set_boot_user(void)
+{
+    if (!security_ready) {
+        return NEU_ERR_INVALID;
+    }
+
     memset(current_user, 0, sizeof current_user);
     strncpy(current_user, "guest", NEU_MAX_NAME_LEN - 1);
-
-    security_ready = 1;
     return NEU_OK;
 }
 

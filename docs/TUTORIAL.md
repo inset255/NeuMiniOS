@@ -110,6 +110,10 @@ ls
 > 路径有空格，**双引号不能省**。
 > `D:\` 在 WSL 里是 `/mnt/d/`。
 
+> ⚠️ **先确认你在哪个环境**：提示符是 `PS D:\...>` 说明还在 Windows PowerShell，
+> 敲 `/mnt/d/...`、`make`、`./neuromini` 都会报错。要先 `wsl` 进去
+> （提示符变成 `你的用户名@机器名:~$`），或者直接在 PowerShell 里用 `.\run.ps1`。
+
 ---
 
 ## 6. 第 4 步：编译
@@ -179,7 +183,7 @@ make test
 ✅ 最后几行必须是：
 
 ```text
-122 项检查，0 个失败。
+126 项检查，0 个失败。
 TEST RESULT: PASS
 ```
 
@@ -305,7 +309,7 @@ $ view notes.txt        ← 所有人又能看了
 
 ```bash
 make            # 只重编改过的文件
-make test       # 122 项回归测试
+make test       # 126 项回归测试
 ```
 
 - 改 `.c`：只重编那一个。
@@ -329,7 +333,7 @@ gcc -g -std=c11 -Wall -Wextra -Wpedantic -D_POSIX_C_SOURCE=200809L \
 
 ```text
 [ ] make clean && make          → 0 error / 0 warning
-[ ] make test                   → 122 项检查，0 个失败
+[ ] make test                   → 126 项检查，0 个失败
 [ ] python3 tests/cli_test.py    → 10/10
 [ ] ./neuromini 手动跑一遍第 9、10、11 步
 [ ] 只改了自己负责的那一个 .c（或全组同意的文件）
@@ -345,7 +349,7 @@ gcc -g -std=c11 -Wall -Wextra -Wpedantic -D_POSIX_C_SOURCE=200809L \
 wsl                                      # 从 PowerShell 进 Ubuntu
 cd "/mnt/d/operation system/NeuMiniOS"   # 进项目
 make clean && make                       # 编译
-make test                                # 122 项测试
+make test                                # 126 项测试
 ./neuromini                              # 运行
 ```
 

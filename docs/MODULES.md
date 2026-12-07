@@ -118,7 +118,10 @@ $ list                      # 回到原来那几个
 
 **要实现的语义**
 
-- 用户表 + 密码表，记住"当前是谁"；开机默认 **guest**（Guide S10 第 4 步）。
+- 用户表 + 密码表，记住"当前是谁"；开机时由引导器调用 `security_set_boot_user()`
+  把会话设成 **guest**（Guide S10 第 4 步）。
+- `security_set_boot_user()` **不带参数**：只能设成 guest，否则任何调用方都能传
+  `"root"` 免密提权。
 - `login <user> <password>`：成功才切换用户；**失败必须保持原用户不变**。
 - `protect <file> <user>`：**只有 root 能用**；可重复调用给多个人开权限；
   除 root 外，别人碰受保护文件一律拒绝。
@@ -166,9 +169,12 @@ $ view notes.txt                 # 仍然可以看 ← 证明失败登录没踢�
   your folder on Linux
 3 Add each file to the file list, with its   → fs_add(name, bytes, size, is_elf)
   place in memory
-4 Set the logged-in user to guest            → security_current_user() 此时是 guest
+4 Set the logged-in user to guest            → **security_set_boot_user()**（显式调用，检查返回值）
 5 Start the CLI                              → 由 main.c 的循环接手
 ```
+
+> 第 4 步是**动作**，不是"读一下当前是谁然后打印"。如果只打印，`security_init()`
+> 的默认值一改，引导器就会静默启动成别的用户，S10 第 4 步等于没实现。
 
 **加分项**：5 步的启动信息全部打印（文件名、大小、Disk Image 大小、装载进度）。
 
@@ -209,6 +215,6 @@ $ view notes.txt                 # 仍然可以看 ← 证明失败登录没踢�
 | NeuBoot | ✅ 五步 + 启动信息 + ELF 识别 | 目录不存在也能进系统 |
 | 进程管理 | ✅ fork + execl + waitpid + kill，上限 5 | `run` 会等约 100 ms 让秒退程序的输出先出来 |
 
-**测试**：`make test` → 122 项检查全过；`python3 tests/cli_test.py` → 10/10 场景通过。
+**测试**：`make test` → 126 项检查全过；`python3 tests/cli_test.py` → 10/10 场景通过。
 
 **还差**：演示视频（`.mp4`，≤15 分钟，四人出镜）、打包 zip、加分项里的"命令历史"和"目录层级"。

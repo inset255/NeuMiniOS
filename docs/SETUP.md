@@ -24,6 +24,33 @@
 
 所以下面的路线都走 WSL。
 
+> ### ⚠️ 最常见的错误：在 PowerShell 里敲 Linux 命令
+>
+> ```text
+> PS D:\operation system> cd "/mnt/d/operation system/NeuMiniOS"
+> Set-Location: 找不到路径"D:\mnt\d\operation system\NeuMiniOS"   ← PowerShell 把 /mnt/d 当成了 D:\mnt\d
+> PS D:\operation system> make
+> make: 术语 'make' 不会被识别为 cmdlet ...                       ← Windows 里没有 make
+> PS D:\operation system> ./neuromini
+> ./neuromini: 术语 ... 不会被识别为 cmdlet ...                    ← 而且这是 Linux 程序，Windows 跑不了
+> ```
+>
+> **三条出路**（任选一条）：
+>
+> ```powershell
+> .\run.ps1        # 仓库根目录的启动器：自动进 WSL → make → 运行
+> ```
+>
+> ```powershell
+> wsl -d Ubuntu --cd "D:\operation system\NeuMiniOS" ./neuromini   # 一行直达，不重新编译
+> ```
+>
+> ```powershell
+> wsl                # 进 WSL，提示符变成 xxx@xxx:~$
+> # 然后在 WSL 里：
+> cd "/mnt/d/operation system/NeuMiniOS" && make && ./neuromini
+> ```
+
 ---
 
 ## 1. 安装 WSL2 + Ubuntu（一次性）
@@ -99,14 +126,14 @@ $
 | `make` | 编译（增量） |
 | `make clean` | 清干净（含 `/tmp/neu_run_*`） |
 | `make run` | 编译并运行 |
-| `make test` | 122 项模块测试 |
+| `make test` | 126 项模块测试 |
 | `make smoke` | 用预设输入跑一遍 |
 | `make check` | `test` + `smoke` |
 | `./neuromini /path/to/folder` | 从别的文件夹装载 |
 | `python3 tests/cli_test.py` | 10 个端到端场景（Python 3 标准库） |
 
 **基线（2026-12-07 实测，GCC 15.2.0 / GNU Make 4.4.1）**：0 warning、
-`122 项检查，0 个失败`、`10/10 个 CLI 场景`、ASan/UBSan/Leak 无报告。
+`126 项检查，0 个失败`、`10/10 个 CLI 场景`、ASan/UBSan/Leak 无报告。
 
 ---
 

@@ -40,6 +40,14 @@ make            # 编译 neuromini + disk/helloworld + disk/worker
 ./neuromini     # 默认从 ./disk 装载文件
 ```
 
+> **在 Windows PowerShell 里？** 别敲上面那三行（`/mnt/d` 是 WSL 的路径，
+> Windows 里也没有 `make`）。用下面任意一条：
+>
+> ```powershell
+> .\run.ps1                                                    # 一键：进 WSL → make → 运行
+> wsl -d Ubuntu --cd "D:\operation system\NeuMiniOS" ./neuromini   # 一行直达，不重新编译
+> ```
+
 看到这样的启动过程就对了：
 
 ```text
@@ -122,7 +130,8 @@ NeuMiniOS/
 │   ├── TUTORIAL.md       # 从零开始：装 WSL → 编译 → 运行 → 演示
 │   ├── SETUP.md          # 环境搭建速查 + 排错表
 │   ├── GIT_WORKFLOW.md   # 版本管理：分支、提交规范、回退、换行约定、CI
-│   └── COLLABORATION.md  # 多人协作：加协作者、PR、冲突处理、贡献统计
+│   ├── COLLABORATION.md  # 多人协作：加协作者、PR、冲突处理、贡献统计
+│   └── REVIEW1-NeuBoot.md # Review 1 准备：NeuBoot 问答稿（Student 4）
 ├── include/              # 6 个头文件（4 个模块各一个 + 2 个公共）
 │   ├── neu_common.h      # 状态码、容量常量、版本号
 │   ├── file_system.h     # FileEntry（链表节点 + 安全字段）+ fs_* 接口
@@ -141,7 +150,7 @@ NeuMiniOS/
 │   ├── hello.c           # 源文件，同时用 view 演示
 │   └── worker.c          # 演示 plist / stop 的长驻程序
 └── tests/
-    ├── test_neu.c        # 122 项模块测试（make test）
+    ├── test_neu.c        # 126 项模块测试（make test）
     ├── smoke_input.txt   # 冒烟输入（make smoke）
     └── cli_test.py       # 10 个端到端场景（python3 tests/cli_test.py）
 ```
@@ -212,7 +221,7 @@ No processes running.
 ## 7. 测试
 
 ```bash
-make test                    # 122 项模块检查 → TEST RESULT: PASS
+make test                    # 126 项模块检查 → TEST RESULT: PASS
 make smoke                   # 十条命令跑一遍，眼看输出
 make check                   # test + smoke
 python3 tests/cli_test.py    # 10 个端到端场景 → CLI RESULT: PASS
@@ -294,7 +303,7 @@ exit
 ## 10. 提交前检查
 
 - [ ] `make clean && make` → 0 error / **0 warning**
-- [ ] `make test` → `122 项检查，0 个失败。TEST RESULT: PASS`
+- [ ] `make test` → `126 项检查，0 个失败。TEST RESULT: PASS`
 - [ ] `make smoke` → 没有崩溃
 - [ ] `python3 tests/cli_test.py` → 10/10
 - [ ] 演示视频录好（`.mp4`，≤15 分钟，**四人出镜**，包含启动 + 十条命令 + 两个加分项）
