@@ -8,6 +8,7 @@
 - 从零一步步跟做 → [TUTORIAL.md](TUTORIAL.md)
 - 四个人各自负责哪块、怎么自测 → [MODULES.md](MODULES.md)
 - 接口合同（函数签名 / 返回码 / 所有权） → [INTERFACES.md](INTERFACES.md)
+- 多人怎么一起用 Git（加协作者 / PR / 冲突处理） → [COLLABORATION.md](COLLABORATION.md)
 
 ---
 
