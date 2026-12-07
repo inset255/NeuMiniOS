@@ -2,7 +2,7 @@
  * security.c -- NeuMiniOS 安全子系统
  *
  * 照 Coursework Guide S9 做：
- *
+ * 模块负责人：Daiqihao Dai 
  *   login <user> <password>
  *     - Keep a list of users and their passwords.       -> users[]
  *     - Remember who is logged in.                      -> current_user
