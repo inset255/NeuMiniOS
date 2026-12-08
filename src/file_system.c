@@ -1,50 +1,49 @@
 /*
  * file_system.c -- NeuMiniOS 文件管理子系统
  *
- * 照 Coursework Guide S8 的五条要求做：
+ * 按 Coursework Guide 里文件管理那五条来：
  *
- *   1. Use one large block of memory as the Disk Image.
- *      -> disk_image 一块 NEU_DISK_SIZE 的内存，所有文件都住在里面
- *   2. Keep a linked list of all the files.
- *      -> FileEntry 的 next 串起来，file_head 是表头
- *   3. Use dynamic memory (for example malloc) to store each file in binary form.
- *      -> 节点用 malloc，文件字节从 Disk Image 里按 offset 切一段
- *   4. Store security information for each file.
- *      -> is_protected / owner / allowed[]，但只有 fs_protect() 会写
- *   5. For run: copy the program out of the Disk Image into Linux.
- *      -> 这一步在 process.c 里做，这边只负责把字节借出去
+ *   1. 一整块内存当 Disk Image
+ *        -> disk 指向 malloc 出来的 NEU_DISK_SIZE 字节
+ *   2. 用链表记录所有文件
+ *        -> FileEntry.next 串起来，files 是表头
+ *   3. 每个文件的内容用动态内存存
+ *        -> 文件节点用 malloc，内容按顺序排在 disk 里
+ *   4. 每个文件存安全信息
+ *        -> is_protected / owner / allowed[]，只有 fs_protect 会写
+ *   5. run 时把程序从 Disk Image 拷到 Linux
+ *        -> 这一条在 process.c 里，这边只负责把字节借出去
  *
- * 分配策略是"往上长"的 bump 分配：disk_used 只增不减，删除只释放节点、
- * 字节留在原地形成空洞；空间不够时 fs_compact() 把所有活文件压回底部。
- * 不做压实的话，反复 copy/delete 会把 64KB 慢慢耗光。
+ * 分配的做法：
+ *   文件从 disk 的开头往后排，used 记住已经用掉多少。
+ *   删除文件时立刻把后面的文件往前挪，把空洞合上，所以 used 永远是真实占用。
+ *   这样就不需要"空间不够再压实"那一套临时缓冲，代价是 delete 要做一次
+ *   memmove；整个 Disk Image 才 64KB，这点开销无所谓。
  */
 
 #include "file_system.h"
 #include "neu_common.h"
 #include "security.h"
 
-#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-/* 这一整块就是 Disk Image，file_head 是文件链表的头 */
-static unsigned char *disk_image = NULL;
-static size_t disk_used = 0;
-static FileEntry *file_head = NULL;
-static int fs_ready = 0;
+/* Disk Image：一整块内存，所有文件的内容都住在里面 */
+static unsigned char *disk = NULL;
+static size_t used = 0;
+
+/* 文件链表，files 指向第一个文件 */
+static FileEntry *files = NULL;
+
+static int ready = 0;
 
 /* ------------------------------------------------------------------------- */
-/* 内部工具                                                                  */
+/* 几个小工具                                                                */
 /* ------------------------------------------------------------------------- */
 
-static int ensure_ready(void)
-{
-    return fs_ready ? NEU_OK : NEU_ERR_INVALID;
-}
-
-/* 文件名 1..NEU_MAX_NAME_LEN-1 字节；超长一律报错，绝不截断 */
-static int name_is_valid(const char *name)
+/* 文件名 1..NEU_MAX_NAME_LEN-1 字节，太长直接拒绝，不做截断 */
+static int valid_name(const char *name)
 {
     size_t length;
 
@@ -56,11 +55,18 @@ static int name_is_valid(const char *name)
     return length > 0 && length < (size_t)NEU_MAX_NAME_LEN;
 }
 
+/* strncpy 不保证结尾有 '\0'，所以统一走这个函数 */
+static void copy_name(char *destination, const char *source)
+{
+    strncpy(destination, source, NEU_MAX_NAME_LEN - 1);
+    destination[NEU_MAX_NAME_LEN - 1] = '\0';
+}
+
 static FileEntry *find_file(const char *name)
 {
     FileEntry *entry;
 
-    for (entry = file_head; entry != NULL; entry = entry->next) {
+    for (entry = files; entry != NULL; entry = entry->next) {
         if (strcmp(entry->name, name) == 0) {
             return entry;
         }
@@ -69,68 +75,14 @@ static FileEntry *find_file(const char *name)
     return NULL;
 }
 
-/*
- * 把所有活文件压回 Disk Image 底部。
- *
- * 为什么要临时缓冲：两个文件在移动过程中可能互相重叠，经过 tmp 中转就与
- * 移动顺序无关了。
- */
-static void fs_compact(void)
+/* 文件内容在 disk 里的起始位置 */
+static size_t offset_of(const FileEntry *entry)
 {
-    unsigned char *tmp;
-    FileEntry *entry;
-    size_t offset = 0;
-
-    if (disk_image == NULL) {
-        return;
-    }
-
-    tmp = malloc(NEU_DISK_SIZE);
-    if (tmp == NULL) {
-        return;                         /* 挤不出临时空间就放弃，主逻辑会报 FULL */
-    }
-
-    for (entry = file_head; entry != NULL; entry = entry->next) {
-        if (entry->size > 0) {
-            memcpy(tmp + offset, entry->data, entry->size);
-            offset += entry->size;
-        }
-    }
-    memcpy(disk_image, tmp, offset);
-    free(tmp);
-
-    offset = 0;
-    for (entry = file_head; entry != NULL; entry = entry->next) {
-        if (entry->size > 0) {
-            entry->data = disk_image + offset;   /* 指针必须跟着挪 */
-            offset += entry->size;
-        }
-    }
-
-    disk_used = offset;
+    return (size_t)(entry->data - disk);
 }
 
-/* 在 Disk Image 里要一段 size 字节；0 表示成功，-1 表示塞不下 */
-static int disk_alloc(size_t size, unsigned char **out)
-{
-    if (size > NEU_DISK_SIZE) {
-        return -1;
-    }
-
-    if (disk_used + size > NEU_DISK_SIZE) {
-        fs_compact();
-        if (disk_used + size > NEU_DISK_SIZE) {
-            return -1;
-        }
-    }
-
-    *out = disk_image + disk_used;
-    disk_used += size;
-    return 0;
-}
-
-/* 全部是可见 ASCII 或常见空白，就当文本打印；否则按二进制 dump */
-static int is_text_data(const unsigned char *data, size_t size)
+/* 全是可打印字符（换行、回车、制表符除外）就算文本 */
+static int is_text(const unsigned char *data, size_t size)
 {
     size_t i;
 
@@ -148,55 +100,30 @@ static int is_text_data(const unsigned char *data, size_t size)
     return 1;
 }
 
-static void print_hex_dump(const unsigned char *data, size_t size)
-{
-    size_t offset;
-
-    for (offset = 0; offset < size; offset += 16) {
-        size_t i;
-
-        printf("%08zx  ", offset);
-        for (i = 0; i < 16; ++i) {
-            if (offset + i < size) {
-                printf("%02x ", data[offset + i]);
-            } else {
-                printf("   ");
-            }
-        }
-
-        printf(" |");
-        for (i = 0; i < 16 && offset + i < size; ++i) {
-            unsigned char c = data[offset + i];
-            putchar(isprint((int)c) ? (int)c : '.');
-        }
-        puts("|");
-    }
-}
-
 /* ------------------------------------------------------------------------- */
 /* 生命周期                                                                  */
 /* ------------------------------------------------------------------------- */
 
 int fs_init(void)
 {
-    if (fs_ready) {
-        fs_shutdown();                  /* 重复初始化不泄漏 */
+    if (ready) {
+        fs_shutdown();                  /* 重复初始化时先收拾干净 */
     }
 
-    disk_image = malloc(NEU_DISK_SIZE);
-    if (disk_image == NULL) {
+    disk = malloc(NEU_DISK_SIZE);
+    if (disk == NULL) {
         return NEU_ERR_NOMEM;
     }
 
-    disk_used = 0;
-    file_head = NULL;
-    fs_ready = 1;
+    used = 0;
+    files = NULL;
+    ready = 1;
     return NEU_OK;
 }
 
 void fs_shutdown(void)
 {
-    FileEntry *entry = file_head;
+    FileEntry *entry = files;
 
     while (entry != NULL) {
         FileEntry *next = entry->next;
@@ -204,15 +131,15 @@ void fs_shutdown(void)
         entry = next;
     }
 
-    file_head = NULL;
-    free(disk_image);
-    disk_image = NULL;
-    disk_used = 0;
-    fs_ready = 0;
+    files = NULL;
+    free(disk);
+    disk = NULL;
+    used = 0;
+    ready = 0;
 }
 
 /* ------------------------------------------------------------------------- */
-/* 对外接口                                                                  */
+/* 建文件、查文件                                                            */
 /* ------------------------------------------------------------------------- */
 
 int fs_add(const char *name, const void *data, size_t size, int executable)
@@ -221,10 +148,10 @@ int fs_add(const char *name, const void *data, size_t size, int executable)
     FileEntry *tail;
     unsigned char *where = NULL;
 
-    if (!fs_ready) {
+    if (!ready) {
         return NEU_ERR_INVALID;
     }
-    if (!name_is_valid(name)) {
+    if (!valid_name(name)) {
         return NEU_ERR_INVALID;
     }
     if (size > 0 && data == NULL) {
@@ -234,34 +161,39 @@ int fs_add(const char *name, const void *data, size_t size, int executable)
         return NEU_ERR_CONFLICT;
     }
 
-    if (size > 0 && disk_alloc(size, &where) != 0) {
+    /*
+     * 剩下的空间不够就直接说满了。
+     * 这里不用再压实：delete 已经把空洞合上，used 后面没有洞。
+     */
+    if (size > NEU_DISK_SIZE - used) {
         return NEU_ERR_FULL;
     }
 
     entry = malloc(sizeof *entry);
     if (entry == NULL) {
-        /* 只回退 disk_used：这段字节留在原地，下次压实会收掉 */
-        disk_used -= size;
         return NEU_ERR_NOMEM;
     }
 
     memset(entry, 0, sizeof *entry);
-    strncpy(entry->name, name, NEU_MAX_NAME_LEN - 1);
-    entry->data = where;
-    entry->size = size;
-    entry->executable = executable;
-    strncpy(entry->owner, security_current_user(), NEU_MAX_NAME_LEN - 1);
+    copy_name(entry->name, name);
 
     if (size > 0) {
+        where = disk + used;
         memcpy(where, data, size);
+        used += size;
     }
 
-    /* 追加到尾部，链表顺序 == 装载顺序，list 看起来更自然 */
-    if (file_head == NULL) {
-        file_head = entry;
+    entry->data = where;                /* 空文件的 data 是 NULL */
+    entry->size = size;
+    entry->executable = executable ? 1 : 0;
+    copy_name(entry->owner, security_current_user());
+
+    /* 接到链表末尾，这样 list 的顺序就是装载的顺序 */
+    if (files == NULL) {
+        files = entry;
     } else {
-        for (tail = file_head; tail->next != NULL; tail = tail->next) {
-            /* 走到尾 */
+        for (tail = files; tail->next != NULL; tail = tail->next) {
+            /* 走到最后一个 */
         }
         tail->next = entry;
     }
@@ -271,9 +203,10 @@ int fs_add(const char *name, const void *data, size_t size, int executable)
 
 const FileEntry *fs_lookup(const char *name)
 {
-    if (!fs_ready || !name_is_valid(name)) {
+    if (!ready || !valid_name(name)) {
         return NULL;
     }
+
     return find_file(name);
 }
 
@@ -282,98 +215,52 @@ int fs_count(void)
     int count = 0;
     FileEntry *entry;
 
-    for (entry = file_head; entry != NULL; entry = entry->next) {
+    for (entry = files; entry != NULL; entry = entry->next) {
         ++count;
     }
+
     return count;
 }
 
 size_t fs_used(void)
 {
-    return disk_used;
+    return used;
 }
 
-int fs_protect(const char *name, const char *user)
-{
-    FileEntry *entry;
-    int i;
-
-    if (!fs_ready) {
-        return NEU_ERR_INVALID;
-    }
-    if (!name_is_valid(name) || !name_is_valid(user)) {
-        return NEU_ERR_INVALID;
-    }
-
-    entry = find_file(name);
-    if (entry == NULL) {
-        return NEU_ERR_NOT_FOUND;
-    }
-
-    for (i = 0; i < entry->allowed_count; ++i) {
-        if (strcmp(entry->allowed[i], user) == 0) {
-            return NEU_OK;              /* 已经在名单里，重复 protect 不报错 */
-        }
-    }
-
-    if (entry->allowed_count >= NEU_MAX_ACL) {
-        return NEU_ERR_FULL;
-    }
-
-    strncpy(entry->allowed[entry->allowed_count], user, NEU_MAX_NAME_LEN - 1);
-    entry->allowed[entry->allowed_count][NEU_MAX_NAME_LEN - 1] = '\0';
-    entry->allowed_count++;
-    entry->is_protected = 1;
-    return NEU_OK;
-}
-
-int fs_unprotect(const char *name)
-{
-    FileEntry *entry;
-
-    if (!fs_ready) {
-        return NEU_ERR_INVALID;
-    }
-    if (!name_is_valid(name)) {
-        return NEU_ERR_INVALID;
-    }
-
-    entry = find_file(name);
-    if (entry == NULL) {
-        return NEU_ERR_NOT_FOUND;
-    }
-
-    entry->is_protected = 0;
-    entry->allowed_count = 0;
-    memset(entry->allowed, 0, sizeof entry->allowed);
-    return NEU_OK;
-}
+/* ------------------------------------------------------------------------- */
+/* 五条文件命令                                                              */
+/* ------------------------------------------------------------------------- */
 
 int fs_list(void)
 {
     FileEntry *entry;
     int status;
 
-    status = ensure_ready();
-    if (status != NEU_OK) {
-        return status;
+    if (!ready) {
+        return NEU_ERR_INVALID;
     }
+
     status = security_check("list", NULL);
     if (status != NEU_OK) {
         return status;
     }
 
-    if (file_head == NULL) {
+    if (files == NULL) {
         puts("(no files)");
         return NEU_OK;
     }
 
     printf("%-24s %8s  %s\n", "NAME", "SIZE", "TYPE");
-    for (entry = file_head; entry != NULL; entry = entry->next) {
+    for (entry = files; entry != NULL; entry = entry->next) {
         printf("%-24s %8zu  %s%s\n", entry->name, entry->size,
                entry->executable ? "program" : "data",
                entry->is_protected ? "  (protected)" : "");
     }
+
+    /* 顺手报一下占用：课件里"跟踪已用/剩余空间"就是这个意思 */
+    printf("\n%d file(s), %zu of %d bytes used.\n",
+           fs_count(), used, (int)NEU_DISK_SIZE);
+
     return NEU_OK;
 }
 
@@ -382,11 +269,10 @@ int fs_view(const char *name)
     const FileEntry *entry;
     int status;
 
-    status = ensure_ready();
-    if (status != NEU_OK) {
-        return status;
+    if (!ready) {
+        return NEU_ERR_INVALID;
     }
-    if (!name_is_valid(name)) {
+    if (!valid_name(name)) {
         return NEU_ERR_INVALID;
     }
 
@@ -405,16 +291,20 @@ int fs_view(const char *name)
         return NEU_OK;
     }
 
-    if (is_text_data(entry->data, entry->size)) {
-        if (fwrite(entry->data, 1, entry->size, stdout) != entry->size) {
-            return NEU_ERR_IO;
-        }
-        if (entry->data[entry->size - 1] != '\n') {
-            putchar('\n');
-        }
-    } else {
+    /*
+     * 课件说 NeuMiniOS 的文件都是文本，所以只按文本打印。
+     * 万一装进来的是可执行程序，就报一句大小，免得把终端刷成乱码。
+     */
+    if (!is_text(entry->data, entry->size)) {
         printf("(binary file, %zu bytes)\n", entry->size);
-        print_hex_dump(entry->data, entry->size);
+        return NEU_OK;
+    }
+
+    if (fwrite(entry->data, 1, entry->size, stdout) != entry->size) {
+        return NEU_ERR_IO;
+    }
+    if (entry->data[entry->size - 1] != '\n') {
+        putchar('\n');
     }
 
     return NEU_OK;
@@ -424,13 +314,15 @@ int fs_delete(const char *name)
 {
     FileEntry **link;
     FileEntry *entry;
+    FileEntry *other;
+    size_t gap;
+    size_t size;
     int status;
 
-    status = ensure_ready();
-    if (status != NEU_OK) {
-        return status;
+    if (!ready) {
+        return NEU_ERR_INVALID;
     }
-    if (!name_is_valid(name)) {
+    if (!valid_name(name)) {
         return NEU_ERR_INVALID;
     }
 
@@ -439,8 +331,8 @@ int fs_delete(const char *name)
         return status;
     }
 
-    /* 用二级指针找位置，删头结点和删中间结点是同一段代码 */
-    link = &file_head;
+    /* 二级指针找节点：删第一个和删中间的文件是同一段代码 */
+    link = &files;
     while (*link != NULL && strcmp((*link)->name, name) != 0) {
         link = &(*link)->next;
     }
@@ -451,7 +343,24 @@ int fs_delete(const char *name)
 
     entry = *link;
     *link = entry->next;
-    free(entry);                        /* 只释放节点，字节留成空洞等压实 */
+
+    gap = (entry->size > 0) ? offset_of(entry) : 0;
+    size = entry->size;
+    free(entry);                        /* 节点还了，内容还在 disk 里 */
+
+    /*
+     * 把空洞合上：排在后面的文件整体往前挪 size 字节。
+     * 目标一定在源的前面，所以一次 memmove 就够，重叠也没关系。
+     */
+    if (size > 0) {
+        for (other = files; other != NULL; other = other->next) {
+            if (other->size > 0 && offset_of(other) > gap) {
+                memmove(other->data - size, other->data, other->size);
+                other->data -= size;
+            }
+        }
+        used -= size;
+    }
 
     printf("Deleted '%s'.\n", name);
     return NEU_OK;
@@ -459,15 +368,14 @@ int fs_delete(const char *name)
 
 int fs_copy(const char *source, const char *destination)
 {
-    FileEntry *entry;
-    unsigned char *temp;
+    const FileEntry *src;
+    FileEntry *copy;
     int status;
 
-    status = ensure_ready();
-    if (status != NEU_OK) {
-        return status;
+    if (!ready) {
+        return NEU_ERR_INVALID;
     }
-    if (!name_is_valid(source) || !name_is_valid(destination)) {
+    if (!valid_name(source) || !valid_name(destination)) {
         return NEU_ERR_INVALID;
     }
 
@@ -476,8 +384,8 @@ int fs_copy(const char *source, const char *destination)
         return status;
     }
 
-    entry = find_file(source);
-    if (entry == NULL) {
+    src = find_file(source);
+    if (src == NULL) {
         return NEU_ERR_NOT_FOUND;
     }
     if (find_file(destination) != NULL) {
@@ -485,37 +393,23 @@ int fs_copy(const char *source, const char *destination)
     }
 
     /*
-     * fs_add() 内部可能触发压实，压实会把 entry->data 挪走。
-     * 先把源字节复制到临时缓冲，再交给 fs_add，就不会读到野指针。
+     * 直接把源文件的字节交给 fs_add。它只会往 disk 末尾追加，
+     * 不会挪动已有的文件，所以 src->data 在整次调用里都是有效的。
      */
-    temp = NULL;
-    if (entry->size > 0) {
-        temp = malloc(entry->size);
-        if (temp == NULL) {
-            return NEU_ERR_NOMEM;
-        }
-        memcpy(temp, entry->data, entry->size);
-    }
-
-    status = fs_add(destination, temp, entry->size, entry->executable);
-    free(temp);
-
+    status = fs_add(destination, src->data, src->size, src->executable);
     if (status != NEU_OK) {
         return status;
     }
 
-    /* 副本继承原件的保护设置（作业没说，全组商量后定的规则） */
-    {
-        FileEntry *copy = find_file(destination);
+    /* 副本继承原件的保护信息（组里商量的规则） */
+    copy = find_file(destination);
+    if (copy != NULL) {
+        int i;
 
-        if (copy != NULL) {
-            int i;
-
-            copy->is_protected = entry->is_protected;
-            copy->allowed_count = entry->allowed_count;
-            for (i = 0; i < entry->allowed_count; ++i) {
-                strncpy(copy->allowed[i], entry->allowed[i], NEU_MAX_NAME_LEN - 1);
-            }
+        copy->is_protected = src->is_protected;
+        copy->allowed_count = src->allowed_count;
+        for (i = 0; i < src->allowed_count; ++i) {
+            copy_name(copy->allowed[i], src->allowed[i]);
         }
     }
 
@@ -528,11 +422,10 @@ int fs_rename(const char *old_name, const char *new_name)
     FileEntry *entry;
     int status;
 
-    status = ensure_ready();
-    if (status != NEU_OK) {
-        return status;
+    if (!ready) {
+        return NEU_ERR_INVALID;
     }
-    if (!name_is_valid(old_name) || !name_is_valid(new_name)) {
+    if (!valid_name(old_name) || !valid_name(new_name)) {
         return NEU_ERR_INVALID;
     }
 
@@ -552,21 +445,24 @@ int fs_rename(const char *old_name, const char *new_name)
         return NEU_ERR_CONFLICT;
     }
 
-    memset(entry->name, 0, sizeof entry->name);
-    strncpy(entry->name, new_name, NEU_MAX_NAME_LEN - 1);
+    copy_name(entry->name, new_name);   /* 旧名字比新名字长也不会留尾巴 */
 
     printf("Renamed '%s' to '%s'.\n", old_name, new_name);
     return NEU_OK;
 }
 
+/* ------------------------------------------------------------------------- */
+/* 借出内容、安全信息                                                        */
+/* ------------------------------------------------------------------------- */
+
 int fs_read(const char *name, const void **data, size_t *size)
 {
     FileEntry *entry;
 
-    if (!fs_ready) {
+    if (!ready) {
         return NEU_ERR_INVALID;
     }
-    if (!name_is_valid(name) || data == NULL || size == NULL) {
+    if (!valid_name(name) || data == NULL || size == NULL) {
         return NEU_ERR_INVALID;
     }
 
@@ -579,11 +475,66 @@ int fs_read(const char *name, const void **data, size_t *size)
     }
 
     /*
-     * 借出指针，不在这里做权限判断：
-     * fs_view() 查的是 "view"，neuboot_run() 查的是 "run"，
-     * 如果这里固定查一种，就做不到"只能 run 不能 view"的规则。
+     * 这里不查权限：fs_view 查的是 "view"，run 查的是 "run"，
+     * 查哪一个由调用者决定，不然做不到"只能 run 不能 view"。
      */
     *data = entry->data;
     *size = entry->size;
+    return NEU_OK;
+}
+
+int fs_protect(const char *name, const char *user)
+{
+    FileEntry *entry;
+    int i;
+
+    if (!ready) {
+        return NEU_ERR_INVALID;
+    }
+    if (!valid_name(name) || !valid_name(user)) {
+        return NEU_ERR_INVALID;
+    }
+
+    entry = find_file(name);
+    if (entry == NULL) {
+        return NEU_ERR_NOT_FOUND;
+    }
+
+    /* 已经在名单里就什么都不用做，重复 protect 不算错 */
+    for (i = 0; i < entry->allowed_count; ++i) {
+        if (strcmp(entry->allowed[i], user) == 0) {
+            return NEU_OK;
+        }
+    }
+
+    if (entry->allowed_count >= NEU_MAX_ACL) {
+        return NEU_ERR_FULL;
+    }
+
+    copy_name(entry->allowed[entry->allowed_count], user);
+    entry->allowed_count++;
+    entry->is_protected = 1;
+    return NEU_OK;
+}
+
+int fs_unprotect(const char *name)
+{
+    FileEntry *entry;
+
+    if (!ready) {
+        return NEU_ERR_INVALID;
+    }
+    if (!valid_name(name)) {
+        return NEU_ERR_INVALID;
+    }
+
+    entry = find_file(name);
+    if (entry == NULL) {
+        return NEU_ERR_NOT_FOUND;
+    }
+
+    entry->is_protected = 0;
+    entry->allowed_count = 0;
+    memset(entry->allowed, 0, sizeof entry->allowed);
     return NEU_OK;
 }
